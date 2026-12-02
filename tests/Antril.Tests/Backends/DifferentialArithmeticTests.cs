@@ -197,9 +197,20 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
 
     private static IEnumerable<int> Seeds()
     {
-        if (Environment.GetEnvironmentVariable("LARVA_FUZZ_SEEDS") is { Length: > 0 } range && range.Split('-') is [var from, var to])
-            return Enumerable.Range(int.Parse(from), int.Parse(to) - int.Parse(from) + 1);
-        return [1, 2, 3];
+        const string variable = "LARVA_FUZZ_SEEDS";
+        if (Environment.GetEnvironmentVariable(variable) is not { Length: > 0 } range)
+            return [1, 2, 3];
+        if (range.Split('-') is not [var first, var last] ||
+            !int.TryParse(first, out int from) || !int.TryParse(last, out int to) || from > to)
+            throw new InvalidOperationException($"{variable} must be an inclusive integer range (from-to), with from <= to.");
+
+        return InclusiveRange(from, to);
+
+        static IEnumerable<int> InclusiveRange(int from, int to)
+        {
+            for (long seed = from; seed <= to; seed++)
+                yield return (int)seed;
+        }
     }
 
     [Fact]

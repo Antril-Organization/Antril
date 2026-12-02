@@ -14,7 +14,7 @@ public sealed class BodyBindingTests : CheckedTest
         Check(what, printed == expected.Replace("\r\n", "\n"), printed);
     }
 
-    /// <summary>A mistake inside a construct: its diagnostic, and no other one.</summary>
+    /// <summary>Calls preserve pattern locals and infer types from the applicable overload and the expected result.</summary>
     [Fact]
     public void Calls_keep_inference_and_declarations_local_to_the_chosen_overload() => Prints("applicable calls", """
         class Node
@@ -81,6 +81,7 @@ public sealed class BodyBindingTests : CheckedTest
             }
             """, "custom\nOrdinaryError\n");
 
+    /// <summary>A mistake inside a construct: its diagnostic, and no other one.</summary>
     [Fact]
     public void A_mistake_inside_a_construct_is_reported_once()
     {
