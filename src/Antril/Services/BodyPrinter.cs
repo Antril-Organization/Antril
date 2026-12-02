@@ -81,6 +81,11 @@ namespace Antril.Services
                     foreach (var local in group.Statements)
                         Statement(text, local, indent);
                     return;
+                case H.BlockStmt walk when IteratorLoop(walk) is var (variable, collection, loopBody):
+                    text.Append(indent).Append("loop (").Append(Type(body.Locals[variable].Type)).Append(' ').Append(localNames[variable])
+                        .Append(" in ").Append(Expr(collection, 0)).Append(")\n");
+                    Nested(text, loopBody, indent);
+                    return;
                 case H.BlockStmt block:
                     Block(text, block, indent);
                     return;
@@ -206,6 +211,33 @@ namespace Antril.Services
                     text.Append(indent).Append("// ").Append(statement.GetType().Name).Append('\n');
                     return;
             }
+        }
+
+        /// <summary>
+        /// What the binder makes of <c>loop (T x in collection)</c> over anything but an array: the collection's
+        /// <c>Iterator()</c> in a local, a loop on its <c>Next()</c> that takes <c>Current</c> into the variable (in a
+        /// <c>try</c> that disposes the iterator when it has a <c>Dispose()</c>). The variable, the collection and the
+        /// loop's own body; null for any other block.
+        /// </summary>
+        private (int Variable, H.Expr Collection, H.Stmt Body)? IteratorLoop(H.BlockStmt block)
+        {
+            if (block.Statements is not [H.LocalStmt { Value: H.CallExpr { Receiver: { } collection, Arguments: [] } made } iterator, var rest]
+                || !body.Locals[iterator.Local].Name.StartsWith("$iterator", StringComparison.Ordinal)
+                || Member(made.Method, H.MemberKind.Method).Name != "Iterator")
+                return null;
+            var walk = rest switch
+            {
+                H.WhileStmt w => w,
+                H.TryStmt { Body.Statements: [H.WhileStmt w], Catches: [], Finally.Statements: [H.ExprStmt { Expression: H.CallExpr { Receiver: H.LocalExpr disposed } }] }
+                    when disposed.Local == iterator.Local => w,
+                _ => null,
+            };
+            if (walk is not { Condition: var condition, Body: H.BlockStmt { Statements: [H.LocalStmt { Value: not null } variable, var inner] } }
+                || Unwrapped(condition) is not H.CallExpr { Receiver: H.LocalExpr moved } || moved.Local != iterator.Local)
+                return null;
+            return (variable.Local, collection, inner);
+
+            static H.Expr Unwrapped(H.Expr e) => e is H.ConvertExpr c ? Unwrapped(c.Value) : e;
         }
 
         /// <summary><c>loop (T i = a; condition; step)</c> when the loop has that shape, else its parts written out.</summary>
@@ -412,12 +444,28 @@ namespace Antril.Services
                     return Wrap((b.Mutable ? "&mut " : "&") + Expr(b.Place, 14), 14, minimum);
                 case H.AddressOfExpr a:
                     return Wrap("&" + Expr(a.Place, 14), 14, minimum);
+                // A borrow (`&i32 a`) is read and written by its name: `a = 1`, not `*a = 1` (that is through a pointer).
+                case H.DerefExpr { Pointer.Type: H.ReferenceType } d:
+                    return Expr(d.Pointer, minimum);
                 case H.DerefExpr d:
                     return Wrap("*" + Expr(d.Pointer, 14), 14, minimum);
                 case H.CheckedExpr c:
                     return (c.Checked ? "checked(" : "unchecked(") + Expr(c.Value, 0) + ")";
                 case H.WithExpr w:
                     return $"{Expr(w.Value, 15)} with {{ {string.Join(", ", w.Changes.Select(c => $"{Member(c.Member, c.Kind).Name} = {Expr(c.Value, 1)}"))} }}";
+                // What the binder makes of the null operators, written back as they were:
+                // `x!` (the value held, a throw when it is null),
+                case H.BlockExpr { Statements: [H.LocalStmt { Value: { } held } spilled, H.IfStmt { Then: H.ThrowStmt }], Value: H.ConvertExpr { Kind: H.ConversionKind.Unwrap, Value: H.LocalExpr value } }
+                    when value.Local == spilled.Local:
+                    return Expr(held, 15) + "!";
+                // a nullable joined to a string or given as an `any?` (null stays nothing or null),
+                case H.BlockExpr { Statements: [H.LocalStmt { Value: { } held } spilled], Value: H.ConditionalExpr { Condition: H.BinaryExpr { Op: H.BinaryOp.Equal, Left: H.LocalExpr value } } }
+                    when value.Local == spilled.Local:
+                    return Expr(held, minimum);
+                // `x as T` of a value, an array or a function an `any` holds.
+                case H.BlockExpr { Statements: [H.LocalStmt { Value: { } held } spilled], Value: H.ConditionalExpr { Condition: H.IsExpr { Value: H.LocalExpr value, Pattern: H.TypePattern tested } } }
+                    when value.Local == spilled.Local:
+                    return Wrap($"{Expr(held, 10)} as {Type(tested.Type)}", 10, minimum);
                 case H.BlockExpr b:
                 {
                     var inner = new StringBuilder();

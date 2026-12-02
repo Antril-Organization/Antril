@@ -69,6 +69,10 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
 
     internal const string ProgramSource = """
         import System;
+        import System.Collections;
+        import System.Collections.Concurrent;
+        import System.Runtime;
+        import System.Resources;
         import System.IO;
         import System.Text;
         import System.Diagnostics;
@@ -2939,9 +2943,9 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             {
                 System.EmbeddedResources.Install(); // resources added at run time (the built-in ones come from the assembly: HiveTests)
                 i32 r = 0;
-                r += System.Resources.Has("greeting") && !System.Resources.Has("nope") && System.Resources.Names().Length == 2 ? 1 : 0;
-                r += System.Resources.ReadText("greeting") == "hi" && System.Resources.Read("nope") == null && System.Resources.ReadText("nope") == null ? 10 : 0;
-                if (System.Resources.Read("data/raw") is u8[] raw)
+                r += Resources.Has("greeting") && !Resources.Has("nope") && Resources.Names().Length == 2 ? 1 : 0;
+                r += Resources.ReadText("greeting") == "hi" && Resources.Read("nope") == null && Resources.ReadText("nope") == null ? 10 : 0;
+                if (Resources.Read("data/raw") is u8[] raw)
                     r += raw.Length == 21 && raw[20] == 255 && raw[7] == 7 ? 100 : 0;
                 return r;
             }
@@ -3126,15 +3130,15 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             public Exchange() : i32
             {
                 i32 r = 0;
-                u8* p = System.Exchange.Pack("héllo");
-                r += System.Exchange.Length(p) == 6 ? 1 : 0;
-                str back = System.Exchange.Text(p);
+                u8* p = Exchange.Pack("héllo");
+                r += Exchange.Length(p) == 6 ? 1 : 0;
+                str back = Exchange.Text(p);
                 r += back == "héllo" ? 10 : 0;
-                u8* q = System.Exchange.PackBytes([1, 2, 3]);
-                u8[] bytes = System.Exchange.Bytes(q);
+                u8* q = Exchange.PackBytes([1, 2, 3]);
+                u8[] bytes = Exchange.Bytes(q);
                 r += bytes.Length == 3 && bytes[2] == 3 ? 100 : 0;
-                u8* e = System.Exchange.Pack("");
-                r += System.Exchange.Length(e) == 0 && System.Exchange.Text(e) == "" ? 1000 : 0;
+                u8* e = Exchange.Pack("");
+                r += Exchange.Length(e) == 0 && Exchange.Text(e) == "" ? 1000 : 0;
                 return r;
             }
 
@@ -3261,8 +3265,8 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 str s = "h\u00e9llo w\u00f6rld";
                 str t = "h\u00e9llo " + "w\u00f6rld";
                 r += s == t && s.Length == t.Length && "" == "" && "abc" != "abd" && "abc".Length == 3 ? 100 : 0;
-                System.Resources.Install("bytes", [9, 8, 7]);
-                if (System.Resources.View("bytes") is System.ResourceData v)
+                Resources.Install("bytes", [9, 8, 7]);
+                if (Resources.View("bytes") is ResourceData v)
                     r += v == [9, 8, 7] && v != [9, 8, 6] && v.Slice(1) == [8, 7] && v.Slice(3).Equals(none) && !(v.Slice(3) != none2) ? 1000 : 0;
                 return r;
             }
@@ -3980,7 +3984,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                             break;
                     }
                 }
-                return afterOne * 1000 + Res.Closed * 100 + Sub.SubClosed * 10 + (Res.Order == 21222 ? 1 : 0);
+                return afterOne * 1000 + Res.Closed * 100 + Sub.SubClosed * 10 + (Res.Order == 12222 ? 1 : 0);
             }
         }
         """;
@@ -4010,7 +4014,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             return vm.Run(lowered.Module!.Functions.First(f => f.Name.EndsWith("." + function, StringComparison.Ordinal)).Name);
         }
         var arena = Run(GcConfig.Arena, "Arena");
-        Check("Arena: a region's objects are destroyed when it closes (own destructor, then the base's; a `break` closes it too)", Equals(arena, 2411L) || Equals(arena, 2411), arena?.ToString());
+        Check("Arena: a region's objects are destroyed when it closes, the last made first (own destructor, then the base's; a `break` closes it too)", Equals(arena, 2411L) || Equals(arena, 2411), arena?.ToString());
         var escape = AntrilCompiler.Compile([.. library, new SourceText("import System;\ninto namespace Fin { class Box { public: i32 n; } Escape() : Box { region { Box b = new Box(); b.n = 1; return b; } } }\n", "escape.ant")], "Escape");
         Check("the escaping program compiles", escape.Success, string.Join("; ", escape.Diagnostics.Take(3)));
         if (escape.Success)
@@ -4150,7 +4154,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("ComputedInBatch", 111, "a `computed` read inside `Reactive.Batch` is computed from the current values (not the stale one kept before the batch), while the effects reading it run once at the end"),
         ("Processes", 1111, "`System.Diagnostics.Process`: Run(command, arguments) with the output captured and the exit code, Start + ReadAll + WaitForExit, a program that cannot start throws IOError (cmd on Windows, /bin/sh elsewhere)"),
         ("Network", 111, "`System.Net`: a TcpListener on a port the system picks, a TcpClient that connects to it, an echo through NetworkStream from a thread, and HttpClient.Get against a one-request HTTP server on another thread (status 200, body)"),
-        ("Exchange", 1111, "`System.Exchange`: packets (native memory, length + bytes) that carry strings and bytes between GC domains by copy: Pack(str)/PackBytes(u8[]), Length, Text and Bytes (which copy into this domain and free the packet), the empty packet"),
+        ("Exchange", 1111, "`System.Runtime.Exchange`: packets (native memory, length + bytes) that carry strings and bytes between GC domains by copy: Pack(str)/PackBytes(u8[]), Length, Text and Bytes (which copy into this domain and free the packet), the empty packet"),
         ("ValueLayouts", 1111111, "`[ValueLayout]` / `[FieldOffset]`: an explicit union (i64, f64 and two u32 halves over the same bytes), `Pack = 1` (7 bytes, an unaligned u32), `Size = 32` with a nested laid-out value and an inline array at given offsets inside an ordinary value, copies, writes seen through pointers"),
         ("NumberMath", 111111111, "Math only over `T : number` / `T : snumber` (Abs on snumber; Min, Max, Clamp, Sign, Gcd, ISqrt on number: INumber's `<`, `%`, `-`, `T.Zero`, `>` made from `<`), Array and Lists (Sum, Min, Max), a program's own number (Cash), and still from `T : int` and `T : [i16, f32]`; Gcd and ISqrt on any number (a closed list meets an interface and its requirements when each of its types does)"),
         ("Bytes", 1111, "bytes compared in memory (IR `mem.cmp`): `Array.Equals(u8[], u8[])` (`==` stays identity), `Memory.Compare` with its sign, string literals through `$units` (one `mem.copy`), `ResourceData` `==`/`!=`/Equals against arrays"),
@@ -4489,7 +4493,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ];
         foreach (var (text, code, what) in wrong)
         {
-            var result = AntrilCompiler.Compile([.. library, new SourceText("import System;\n" + text, "wrong.ant")], "Wrong");
+            var result = AntrilCompiler.Compile([.. library, new SourceText("import System;\nimport System.Collections;\n" + text, "wrong.ant")], "Wrong");
             if (code.Length == 0)
             {
                 Check($"accepted: {what}", result.Success, string.Join("; ", result.Diagnostics.Take(4)));
@@ -4502,6 +4506,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
 
     internal const string BenchSource = """
         import System;
+        import System.Collections;
         import System.IO;
         import System.Text;
 

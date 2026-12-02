@@ -25,6 +25,7 @@ public sealed class QueenProject
         // A library compiled to a .dll, named by the project as `assembly:`.
         File.WriteAllText(Path.Combine(Root, "geo.ant"), """
             import System;
+            import System.Collections;
 
             into namespace Geo
             {
@@ -212,8 +213,8 @@ public sealed class LspTests(QueenProject project) : CheckedTest, IClassFixture<
     public void The_shipped_native_larva_serves_the_editor()
     {
         string native = Path.Combine(Repositories.Larva, "artifacts", "larva", "larva.exe");
-        Assert.SkipUnless(File.Exists(native) && Directory.Exists(Path.Combine(Path.GetDirectoryName(native)!, "Languages", "Antril")),
-            "no published larva (artifacts/larva/larva.exe with Languages/Antril): the shipped build is not checked");
+        Assert.SkipUnless(File.Exists(native) && Directory.Exists(Path.Combine(Path.GetDirectoryName(native)!, "languages", "antril")),
+            "no published larva (artifacts/larva/larva.exe with languages/antril): the shipped build is not checked");
         Assert.SkipWhen(project.Library.Code != 0, "larva lib did not write Geo.dll: " + project.Library.Output);
         string mainPath = project.MainPath;
         const string main = QueenProject.Main;

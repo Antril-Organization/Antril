@@ -14,6 +14,7 @@ public sealed class HiveTests : CheckedTest
         File.WriteAllBytes(Path.Combine(folder, "data", "raw.bin"), [.. Enumerable.Range(0, 20).Select(i => (byte)i), 255]);
         File.WriteAllText(Path.Combine(folder, "Main.ant"), """
             import System;
+            import System.Resources;
 
             Main() : i32
             {

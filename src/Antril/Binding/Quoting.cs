@@ -4,19 +4,19 @@ using H = Larva.Hir;
 namespace Antril.Binding
 {
     /// <summary>
-    /// Quoted functions: a parameter of type <c>System.Quoted&lt;F&gt;</c> (written <c>const func&lt;T&gt; : R name</c>) given a
-    /// lambda gets the lambda itself, its body as a tree of <c>System.QuoteNode</c>s (made once per place, through
-    /// <c>System.Quotes.Tree</c>), the values of what the body uses from around it, and a number for the place. A
+    /// Quoted functions: a parameter of type <c>System.Runtime.Quoting.Quoted&lt;F&gt;</c> (written <c>const func&lt;T&gt; : R name</c>) given a
+    /// lambda gets the lambda itself, its body as a tree of <c>System.Runtime.Quoting.QuoteNode</c>s (made once per place, through
+    /// <c>System.Runtime.Quoting.Quotes.Tree</c>), the values of what the body uses from around it, and a number for the place. A
     /// sub-expression that does not name the lambda's parameters is a capture: worked out where the lambda is written (as
     /// any other argument), at each call, and handed over in <c>Captures</c>; the tree says where it goes.
     /// </summary>
     internal sealed partial class BodyBinder
     {
-        // The node kinds of System.QuoteKind, by their order there.
+        // The node kinds of System.Runtime.Quoting.QuoteKind, by their order there.
         private const int QuoteParameter = 0, QuoteMember = 1, QuoteCapture = 2, QuoteNull = 3, QuoteBinary = 4, QuoteUnary = 5,
             QuoteCall = 6, QuoteFunction = 7, QuoteConditional = 8, QuoteUnsupported = 9;
 
-        private TypeSymbol? QuotedSymbol => binder.Types.GetValueOrDefault("System.Quoted");
+        private TypeSymbol? QuotedSymbol => binder.Types.GetValueOrDefault("System.Runtime.Quoting.Quoted");
 
         /// <summary>The function type a <c>Quoted&lt;F&gt;</c> holds, or null when <paramref name="type"/> is not one.</summary>
         private H.FuncType? QuotedFunction(H.HirType? type) =>
@@ -35,9 +35,9 @@ namespace Antril.Binding
             if (written.Body is null)
                 return Failed("AN2148", "a quoted function (a `const func` parameter) is one expression: `u => u.Age > 18`", written.Span);
             var quoted = QuotedSymbol!;
-            if (binder.Types.GetValueOrDefault("System.QuoteNode") is not { } nodeSymbol || binder.Types.GetValueOrDefault("System.Quotes") is not { } quotes
+            if (binder.Types.GetValueOrDefault("System.Runtime.Quoting.QuoteNode") is not { } nodeSymbol || binder.Types.GetValueOrDefault("System.Runtime.Quoting.Quotes") is not { } quotes
                 || binder.ObjectSymbol is not { } any || binder.StringType is not { } text)
-                return Failed("AN2148", "quoted functions need System.Core (System.Quoted, QuoteNode, Quotes)", written.Span);
+                return Failed("AN2148", "quoted functions need System.Core (System.Runtime.Quoting: Quoted, QuoteNode, Quotes)", written.Span);
             var nodeType = nodeSymbol.Type;
             var nodeConstructor = nodeSymbol.Constructors.First(c => c.Parameters.Length == 4);
             var treeMethod = quotes.FindMethods("Tree").First(m => m.IsStatic && m.Parameters.Length == 2);

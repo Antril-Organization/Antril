@@ -400,13 +400,14 @@ namespace Antril.Syntax
                 position++;
             }
             bool isFloat = false;
-            // "1.5" is a float, "0..10" a range: '.' continues the number only before a digit.
-            if (radix == 10 && Peek() == '.' && char.IsAsciiDigit(Peek(1)))
+            // "1.5" is a float, "0..10" a range: '.' continues the number only before a digit (`0x1.5` too: one wrong
+            // number, a float written in another radix).
+            if (Peek() == '.' && char.IsAsciiDigit(Peek(1)))
             {
                 isFloat = true;
                 digits.Append('.');
                 position++;
-                while (char.IsAsciiDigit(Peek()) || Peek() == '_')
+                while (char.IsAsciiDigit(Peek()) || radix == 16 && char.IsAsciiHexDigit(Peek()) || Peek() == '_')
                 {
                     if (Peek() != '_')
                         digits.Append(Peek());

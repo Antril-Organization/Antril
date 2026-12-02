@@ -169,7 +169,16 @@ namespace Antril.Syntax
             return new Token(kind, new TextSpan(Current.Span.Start, 0), "");
         }
 
-        private string ExpectIdentifier(string what) => Expect(TokenKind.Identifier, what).Text;
+        private string ExpectIdentifier(string what)
+        {
+            // A word of the language where a name goes: said as that, and taken as the name, so what follows is still read.
+            if (!At(TokenKind.Identifier) && Lexer.Keywords.ContainsKey(Current.Text))
+            {
+                Error("AN0010", $"`{Current.Text}` is a word of the language: {what} needs another one", Current.Span);
+                return Next().Text;
+            }
+            return Expect(TokenKind.Identifier, what).Text;
+        }
 
         private void ExpectStatementEnd()
         {
@@ -178,7 +187,13 @@ namespace Antril.Syntax
             Expect(TokenKind.Semicolon, "';'");
         }
 
-        private void Error(string code, string message, TextSpan span) => diagnostics.Error(code, message, source, span);
+        private void Error(string code, string message, TextSpan span)
+        {
+            // The same thing missing at the same place (two blocks left open where the file ends) is said once.
+            if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Code == code && last.Span.Start == span.Start && last.Message == message)
+                return;
+            diagnostics.Error(code, message, source, span);
+        }
 
         private TextSpan From(int startToken) => TextSpan.FromBounds(tokens[startToken].Span.Start, Previous.Span.End);
 
@@ -646,7 +661,9 @@ namespace Antril.Syntax
             {
                 Next();
                 ParseGenericParams();
-                return !diagnostics.HasErrors && At(TokenKind.OpenParen);
+                // By its shape, not by being right: a mistake in a constraint (`F<T : fixed(0)>(…)`) is still a
+                // function's header, and is reported as that mistake when it is parsed for real.
+                return At(TokenKind.OpenParen);
             }
             finally
             {
@@ -681,6 +698,13 @@ namespace Antril.Syntax
             else if (At(TokenKind.Colon) && Peek(1).Kind == TokenKind.OpenParen)
             {
                 Next();
+                thisArguments = ParseArguments();
+            }
+            else if (At(TokenKind.Colon) && Peek(1).Kind == TokenKind.Identifier && Peek(1).Text == "this" && Peek(2).Kind == TokenKind.OpenParen)
+            {
+                // `: this(…)` is how other languages write it: say Antril's way, and read it as that.
+                Next();
+                Error("AN0043", "a constructor calls another of its type with `: (…)`: `new() : (0, 0);`, without `this`", Next().Span);
                 thisArguments = ParseArguments();
             }
             if (thisArguments is null && At(TokenKind.Semicolon))
@@ -742,7 +766,7 @@ namespace Antril.Syntax
             ("+", 2) => "$op_Add", ("-", 2) => "$op_Subtract", ("*", 2) => "$op_Multiply", ("/", 2) => "$op_Divide",
             ("%", 2) => "$op_Remainder", ("&", 2) => "$op_BitAnd", ("|", 2) => "$op_BitOr", ("^", 2) => "$op_BitXor",
             ("==", 2) => "$op_Equal", ("!=", 2) => "$op_NotEqual", ("<", 2) => "$op_Less", ("<=", 2) => "$op_LessEqual",
-            (">", 2) => "$op_Greater", (">=", 2) => "$op_GreaterEqual",
+            (">", 2) => "$op_Greater", (">=", 2) => "$op_GreaterEqual", ("<<", 2) => "$op_ShiftLeft", (">>", 2) => "$op_ShiftRight",
             ("-", 1) => "$op_Negate", ("+", 1) => "$op_Plus", ("!", 1) => "$op_Not", ("~", 1) => "$op_Complement",
             ("++", 1) => "$op_Increment", ("--", 1) => "$op_Decrement",
             _ => null,
@@ -755,13 +779,14 @@ namespace Antril.Syntax
             "$op_Remainder" => "%", "$op_BitAnd" => "&", "$op_BitOr" => "|", "$op_BitXor" => "^", "$op_Equal" => "==",
             "$op_NotEqual" => "!=", "$op_Less" => "<", "$op_LessEqual" => "<=", "$op_Greater" => ">", "$op_GreaterEqual" => ">=",
             "$op_Not" => "!", "$op_Complement" => "~", "$op_Increment" => "++", "$op_Decrement" => "--",
+            "$op_ShiftLeft" => "<<", "$op_ShiftRight" => ">>",
             _ => CustomOperatorOf(name)?.Symbol,
         };
 
         /// <summary><c>op SYMBOL(</c>, <c>left op</c> / <c>right op</c>, or a conversion <c>op (T)(</c>.</summary>
         private bool AtOperatorDecl() =>
             At(TokenKind.Identifier) && (Current.Text == "op" && (OperatorTable.IsSymbolToken(Peek(1).Kind) || Peek(1).Kind == TokenKind.OpenParen)
-                || Current.Text is "left" or "right" && Peek(1).Kind == TokenKind.Identifier && Peek(1).Text == "op" && OperatorTable.IsSymbolToken(Peek(2).Kind));
+                || Current.Text is "left" or "right" && Peek(1).Kind == TokenKind.Identifier && Peek(1).Text == "op" && (OperatorTable.IsSymbolToken(Peek(2).Kind) || Peek(2).Kind == TokenKind.OpenParen));
 
         /// <summary>A symbol: a run of operator characters written without spaces (<c>^^</c>, <c>&lt;=&gt;</c>).</summary>
         private (string Symbol, TextSpan Span) ParseOperatorSymbol()
@@ -1228,15 +1253,19 @@ namespace Antril.Syntax
                 {
                     int start = position;
                     var attributes = ParseAttributes();
-                    // `const func<T> : bool test`: a quoted function (System.Quoted<…>: the function, its tree and captures).
+                    // `const func<T> : bool test`: a quoted function (System.Runtime.Quoting.Quoted<…>: the function, its tree and captures).
                     bool quoted = AtWord("const") && Peek(1).Kind == TokenKind.Identifier && Peek(1).Text == "func";
                     if (quoted)
                         Next();
+                    // `variadic i32[] rest`: the last parameter takes any number of arguments (a type follows the word).
+                    bool variadic = !quoted && AtWord("variadic") && Peek(1).Kind is not (TokenKind.Comma or TokenKind.CloseParen) && Peek(2).Kind is not (TokenKind.Comma or TokenKind.CloseParen);
+                    if (variadic)
+                        Next();
                     var type = ParseType();
                     if (quoted)
-                        type = new NamedTypeSyntax(new QualifiedName(["System", "Quoted"], type.Span), [type], type.Span);
+                        type = new NamedTypeSyntax(new QualifiedName(["System", "Runtime", "Quoting", "Quoted"], type.Span), [type], type.Span);
                     string name = ExpectIdentifier("a parameter name");
-                    parameters.Add(new ParameterSyntax(type, name, From(start)) { Attributes = attributes });
+                    parameters.Add(new ParameterSyntax(type, name, From(start)) { Attributes = attributes, Variadic = variadic });
                 }
                 while (Accept(TokenKind.Comma));
             }
@@ -1317,8 +1346,12 @@ namespace Antril.Syntax
         /// <summary>`[]`, `[n]`, `[,]`, `?` and `*` after a type.</summary>
         private TypeSyntax ParseTypeSuffixes(TypeSyntax type, int start)
         {
+            int suffixes = 0;
             while (true)
             {
+                // Each suffix nests the type one level more: as deep as code may nest, no further.
+                if (++suffixes > MaxNesting)
+                    throw new TooDeepException(Current.Span);
                 if (At(TokenKind.OpenBracket) && Peek(1).Kind == TokenKind.CloseBracket)
                 {
                     Next();
@@ -1959,7 +1992,11 @@ namespace Antril.Syntax
                     continue;
                 }
                 if (PeekBinary() is not { } op || op.Level < minimum)
+                {
+                    if ((Current.Kind is TokenKind.At or TokenKind.Hash) && SkipStrayOperator())
+                        continue;
                     return left;
+                }
                 var symbolSpan = new TextSpan(Current.Span.Start, Peek(op.Tokens - 1).Span.End - Current.Span.Start);
                 for (int t = 0; t < op.Tokens; t++)
                     Next();
@@ -1973,6 +2010,20 @@ namespace Antril.Syntax
                 }
                 left = op.Range ? new RangeExpr(left, right, op.Inclusive, From(start)) : new BinaryExpr(op.Op!.Value, left, right, From(start));
             }
+        }
+
+        /// <summary>
+        /// A `@` or `#` between two operands that no operator of the program has (`1 @ 2`): the one stray character it is;
+        /// the operand after it is read and dropped, so nothing more is said of it.
+        /// </summary>
+        private bool SkipStrayOperator()
+        {
+            if (Declared(binary: true) is not null || !StartsOperand(Peek(1).Kind))
+                return false;
+            var stray = Next();
+            Error("AN0001", $"unexpected character '{stray.Text}'", stray.Span);
+            ParseUnary();
+            return true;
         }
 
         private static bool StartsOperand(TokenKind kind) =>
@@ -2039,20 +2090,31 @@ namespace Antril.Syntax
                 return new AwaitExpr(awaited, From(start));
             }
             // (i32)x: a primitive in parentheses is a cast; (T)x with a named type is a cast when an operand follows.
-            if (At(TokenKind.OpenParen) && (Lexer.IsPrimitive(Peek(1).Kind) || Peek(1).Kind is TokenKind.Identifier || Peek(1).Kind == TokenKind.Void && Peek(2).Kind == TokenKind.Star) && !(noLambda == 0 && AtLambdaParameters()))
+            if (At(TokenKind.OpenParen) && (Lexer.IsPrimitive(Peek(1).Kind) && Peek(2).Kind is TokenKind.CloseParen or TokenKind.OpenBracket or TokenKind.Question or TokenKind.Star
+                    // A name is a cast's type only when what follows can go on in a type or close it: `(a + b)` is tried no further.
+                    || Peek(1).Kind is TokenKind.Identifier && Peek(2).Kind is TokenKind.CloseParen or TokenKind.Dot or TokenKind.Less or TokenKind.OpenBracket or TokenKind.Question or TokenKind.Star
+                    || Peek(1).Kind == TokenKind.Void && Peek(2).Kind == TokenKind.Star) && !(noLambda == 0 && AtLambdaParameters()))
             {
-                bool primitive = Lexer.IsPrimitive(Peek(1).Kind);
-                var cast = Try(() =>
-                {
-                    Next();
-                    var type = ParseType();
-                    Expect(TokenKind.CloseParen, "')'");
-                    return primitive || type is PointerTypeSyntax || StartsOperand(Current.Kind) && !At(TokenKind.OpenBracket) ? type : null;
-                });
-                if (cast is not null)
+                if (CastType() is { } cast)
                     return new CastExpr(cast, ParseUnary(), From(start));
             }
             return ParsePostfix();
+        }
+
+        /// <summary>
+        /// At `(`: the type of a cast, when what is in the brackets is one. (On its own, away from ParseUnaryCore: what its
+        /// attempt captures would be set aside for every operand parsed.)
+        /// </summary>
+        private TypeSyntax? CastType()
+        {
+            bool primitive = Lexer.IsPrimitive(Peek(1).Kind);
+            return Try(() =>
+            {
+                Next();
+                var type = ParseType();
+                Expect(TokenKind.CloseParen, "')'");
+                return primitive || type is PointerTypeSyntax || StartsOperand(Current.Kind) && !At(TokenKind.OpenBracket) ? type : null;
+            });
         }
 
         private Expr ParsePostfix()
@@ -2112,6 +2174,12 @@ namespace Antril.Syntax
                     var name = Expect(TokenKind.Identifier, "a member name");
                     var pointee = new UnaryExpr(UnaryOperator.Dereference, expression, From(start));
                     expression = new MemberExpr(pointee, name.Text, [], From(start)) { NameSpan = name.Span };
+                }
+                else if (At(TokenKind.Bang))
+                {
+                    // `x!`: the value of a nullable, which must not be null (a `!` never joins two operands, so after one it is this).
+                    Next();
+                    expression = new UnaryExpr(UnaryOperator.NotNull, expression, From(start));
                 }
                 else if ((At(TokenKind.PlusPlus) || At(TokenKind.MinusMinus)) && !StartsOperand(Peek(1).Kind))
                 {
@@ -2389,11 +2457,15 @@ namespace Antril.Syntax
         private TypeSyntax ParseTypeWithoutArraySuffix()
         {
             int start = position;
+            TypeSyntax type;
             if (Lexer.IsPrimitive(Current.Kind))
-                return new PrimitiveTypeSyntax(Next().Kind, From(start));
-            var name = ParseQualifiedName();
-            var arguments = At(TokenKind.Less) ? ParseTypeArguments() : [];
-            TypeSyntax type = new NamedTypeSyntax(name, arguments, From(start));
+                type = new PrimitiveTypeSyntax(Next().Kind, From(start));
+            else
+            {
+                var name = ParseQualifiedName();
+                var arguments = At(TokenKind.Less) ? ParseTypeArguments() : [];
+                type = new NamedTypeSyntax(name, arguments, From(start));
+            }
             while (At(TokenKind.Question) && Peek(1).Kind == TokenKind.OpenBracket)
             {
                 Next();
@@ -2541,7 +2613,7 @@ namespace Antril.Syntax
                     return ParsePropertyPattern(type, start);
                 if (At(TokenKind.Identifier) && Current.Text is not ("and" or "or" or "when"))
                     return new TypePattern(type, Next().Text, From(start));
-                return primitive || type is NamedTypeSyntax { Arguments.Length: > 0 } or NullableTypeSyntax ? new TypePattern(type, null, From(start)) : null;
+                return primitive || type is NamedTypeSyntax { Arguments.Length: > 0 } or NullableTypeSyntax or ArrayTypeSyntax or FuncTypeSyntax ? new TypePattern(type, null, From(start)) : null;
             });
             if (typePattern is not null)
                 return typePattern;

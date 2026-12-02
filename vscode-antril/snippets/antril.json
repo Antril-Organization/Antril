@@ -156,7 +156,7 @@
       "{",
       "\t$1",
       "}",
-      "catch (${2:i32} ${3:e})",
+      "catch (${2:Exception} ${3:e})",
       "{",
       "\t$0",
       "}"
@@ -166,9 +166,9 @@
   "Print": {
     "prefix": "print",
     "body": [
-      "Console.PrintLine($0);"
+      "Console.WriteLine($0);"
     ],
-    "description": "Console.PrintLine"
+    "description": "Console.WriteLine"
   },
   "Unsafe": {
     "prefix": "unsafe",

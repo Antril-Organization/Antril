@@ -402,6 +402,24 @@ namespace Antril.Services
             // Not bound (the code around does not parse yet): read the name chain before the dot.
             var chain = new List<string>();
             int end = dot;
+            // `Box<i32>.`: the type's name is before its arguments (its static members do not depend on them).
+            if (end > 0 && text[end - 1] == '>')
+            {
+                int depth = 0, open = end - 1;
+                for (; open >= 0; open--)
+                {
+                    char c = text[open];
+                    if (c == '>')
+                        depth++;
+                    else if (c == '<' && --depth == 0)
+                        break;
+                    else if (!IsWord(c) && c is not (' ' or ',' or '.' or '[' or ']' or '?' or '*' or '<'))
+                        return null;
+                }
+                if (open <= 0)
+                    return null;
+                end = open;
+            }
             while (true)
             {
                 int begin = end;
@@ -729,8 +747,15 @@ namespace Antril.Services
 
         // ── Outline and problems ───────────────────────────
 
-        public IReadOnlyList<DocumentSymbol> Outline => outline ??= [.. unit.Members.SelectMany(Outlined)];
+        public IReadOnlyList<DocumentSymbol> Outline => outline ??= [.. unit.Members.SelectMany(Named)];
         private DocumentSymbol[]? outline;
+
+        /// <summary>
+        /// A member's outline, when it has a name: one still being written (`class ` with no name yet) is not in the
+        /// outline, and what it holds is in its place.
+        /// </summary>
+        private IEnumerable<DocumentSymbol> Named(MemberDecl member) =>
+            Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
 
         private IEnumerable<DocumentSymbol> Outlined(MemberDecl member)
         {
@@ -738,7 +763,7 @@ namespace Antril.Services
             switch (member)
             {
                 case NamespaceDecl n:
-                    yield return new DocumentSymbol(n.Name.ToString(), CompletionKind.Namespace, "namespace", line, column, [.. n.Members.SelectMany(Outlined)]);
+                    yield return new DocumentSymbol(n.Name.ToString(), CompletionKind.Namespace, "namespace", line, column, [.. n.Members.SelectMany(Named)]);
                     break;
                 case TypeDecl t:
                 {
@@ -750,7 +775,7 @@ namespace Antril.Services
                         _ => CompletionKind.Class,
                     };
                     (line, column) = source.LineColumn(t.NameSpan.Start);
-                    yield return new DocumentSymbol(t.Name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Outlined)]);
+                    yield return new DocumentSymbol(t.Name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Named)]);
                     break;
                 }
                 case FunctionDecl f:

@@ -100,6 +100,7 @@ public sealed class NestTests : CheckedTest
         File.WriteAllText(queen, $"queen 1.0;\n\nchunk PROJ:\n   name: Query\n\nchunk DEPS:\n   assembly: \"{nestDll.Replace('\\', '/')}\",\n   lib: native/sqlite3.dll\n");
         File.WriteAllText(Path.Combine(root, "Main.ant"), """
             import System;
+            import System.Collections;
             import System.Data.Sqlite;
             import Nest;
 

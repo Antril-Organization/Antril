@@ -132,6 +132,9 @@ namespace Antril.Syntax
     {
         /// <summary>The attributes written before it (<c>[Tag("n")] i32 n</c>).</summary>
         public AttributeSyntax[] Attributes { get; init; } = [];
+
+        /// <summary><c>variadic T[] rest</c>: the last parameter, which takes any number of arguments as its array.</summary>
+        public bool Variadic { get; init; }
     }
 
     /// <summary><c>Name(params) : Result</c> with a body (a block or <c>=&gt; e;</c>), or <c>;</c> (abstract, extern).</summary>
@@ -321,7 +324,7 @@ namespace Antril.Syntax
 
     public sealed record IndexExpr(Expr Target, Expr[] Indices, TextSpan Span) : Expr(Span);
 
-    public enum UnaryOperator : byte { Negate, Not, Complement, PreIncrement, PreDecrement, PostIncrement, PostDecrement, AddressOf, Dereference, BorrowMut }
+    public enum UnaryOperator : byte { Negate, Not, Complement, PreIncrement, PreDecrement, PostIncrement, PostDecrement, AddressOf, Dereference, BorrowMut, NotNull }
 
     public sealed record UnaryExpr(UnaryOperator Operator, Expr Operand, TextSpan Span) : Expr(Span);
 

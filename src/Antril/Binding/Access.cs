@@ -91,6 +91,7 @@ namespace Antril.Binding
             _ => $"{access.ToString().ToLowerInvariant()}: not seen here",
         } : access switch
         {
+            H.Access.Private when declaring.Name.StartsWith("$ext", StringComparison.Ordinal) => "private to its extension block (put it under `public:`)",
             H.Access.Private => $"private to `{declaring.Name}`",
             H.Access.Internal => $"internal to the assembly of `{declaring.Name}`",
             H.Access.File => $"only seen in the file that declares `{declaring.Name}`",

@@ -1,0 +1,1584 @@
+[
+ {
+  "code": "AN0001",
+  "site": "Lexer.cs:361",
+  "what": "a character that is not part of the language",
+  "core": "full",
+  "source": "F() : i32 => 1 ` 2;"
+ },
+ {
+  "code": "AN0002",
+  "site": "Lexer.cs:211",
+  "what": "an unterminated comment inside the hole of an interpolated string",
+  "core": "full",
+  "source": "F() : str => $\"a{1 /* x}\";"
+ },
+ {
+  "code": "AN0002",
+  "site": "Lexer.cs:287",
+  "what": "a block comment that is never closed",
+  "core": "full",
+  "source": "F() : i32 => 1; /* x"
+ },
+ {
+  "code": "AN0003",
+  "site": "Lexer.cs:461",
+  "what": "a number followed by letters",
+  "core": "full",
+  "source": "F() : i32 => 12abc;"
+ },
+ {
+  "code": "AN0003",
+  "site": "Lexer.cs:472",
+  "what": "a radix prefix with no digits",
+  "core": "full",
+  "source": "F() : i32 => 0x;"
+ },
+ {
+  "code": "AN0004",
+  "site": "Lexer.cs:518",
+  "what": "a string that does not close on its line",
+  "core": "full",
+  "source": "F() : str => \"abc;"
+ },
+ {
+  "code": "AN0006",
+  "site": "Lexer.cs:184",
+  "what": "a lone `}` in an interpolated string",
+  "core": "full",
+  "source": "F() : str => $\"a}b\";"
+ },
+ {
+  "code": "AN0007",
+  "site": "Parser.cs:2188",
+  "what": "tokens left over after a hole of an interpolated string went wrong",
+  "core": "full",
+  "source": "F() : str => $\"{1 \"x\" 2}\";"
+ },
+ {
+  "code": "AN0008",
+  "site": "Lexer.cs:560",
+  "what": "a backslash at the end of the line in a string",
+  "core": "full",
+  "source": "F() : str => \"abc\\\n\";"
+ },
+ {
+  "code": "AN0010",
+  "site": "Parser.cs:2222",
+  "what": "two expressions in one hole of an interpolated string",
+  "core": "full",
+  "source": "F() : str => $\"{1 2}\";"
+ },
+ {
+  "code": "AN0013",
+  "site": "Parser.cs:466",
+  "what": "a modifier written twice",
+  "core": "full",
+  "source": "static static i32 x;"
+ },
+ {
+  "code": "AN0014",
+  "site": "Parser.cs:560",
+  "what": "a modifier followed by no declaration",
+  "core": "full",
+  "source": "public ;"
+ },
+ {
+  "code": "AN0015",
+  "site": "Parser.cs:1055",
+  "what": "a property body with something that is not `get` or `set`",
+  "core": "full",
+  "source": "class C { public: i32 P { foo } }"
+ },
+ {
+  "code": "AN0017",
+  "site": "Parser.cs:1733",
+  "what": "a counting loop with no `;` between the condition and the step",
+  "core": "full",
+  "source": "F() { loop (i32 i = 0; i < 3 i++) { } }"
+ },
+ {
+  "code": "AN0018",
+  "site": "Parser.cs:1764",
+  "what": "a `try` with no `catch` and no `finally`",
+  "core": "full",
+  "source": "F() { try { } }"
+ },
+ {
+  "code": "AN0021",
+  "site": "Parser.cs:1143",
+  "what": "an operator constraint with the wrong number of operands",
+  "core": "full",
+  "source": "class C<T : op !(T, T) : T> { }"
+ },
+ {
+  "code": "AN0021",
+  "site": "Parser.cs:771",
+  "what": "an operator constraint whose symbol is a name",
+  "core": "full",
+  "source": "class C<T : left op foo(T) : T> { }"
+ },
+ {
+  "code": "AN0021",
+  "site": "Parser.cs:842",
+  "what": "a reserved symbol declared as an operator",
+  "core": "full",
+  "source": "class C { op =(C a, C b) : C => a; }"
+ },
+ {
+  "code": "AN0021",
+  "site": "Parser.cs:847",
+  "what": "an operator declared with the wrong number of operands",
+  "core": "full",
+  "source": "class C { op !(C a, C b) : C => a; }"
+ },
+ {
+  "code": "AN0022",
+  "site": "Parser.cs:803",
+  "what": "an operator declared outside a type",
+  "core": "full",
+  "source": "op +(i32 a, i32 b) : i32 => a;"
+ },
+ {
+  "code": "AN0023",
+  "site": "Parser.cs:859",
+  "what": "an operator with no result type",
+  "core": "full",
+  "source": "class C { op +(C a, C b) { } }"
+ },
+ {
+  "code": "AN0025",
+  "site": "Parser.cs:1145",
+  "what": "`left` on an operator constraint with two operands",
+  "core": "full",
+  "source": "class C<T : left op +(T, T) : T> { }"
+ },
+ {
+  "code": "AN0025",
+  "site": "Parser.cs:851",
+  "what": "`left` on an operator with two operands",
+  "core": "full",
+  "source": "class C { left op +(C a, C b) : C => a; }"
+ },
+ {
+  "code": "AN0026",
+  "site": "Parser.cs:817",
+  "what": "a conversion with two operands",
+  "core": "full",
+  "source": "class C { op (i32)(C a, C b) => 1; }"
+ },
+ {
+  "code": "AN0028",
+  "site": "Parser.cs:1178",
+  "what": "`fixed(0)` as a constraint",
+  "core": "full",
+  "source": "class C<T : fixed(0)> { }"
+ },
+ {
+  "code": "AN0029",
+  "site": "Parser.cs:947",
+  "what": "an extension that names no receiver",
+  "core": "full",
+  "source": "ext(i32) { }"
+ },
+ {
+  "code": "AN0031",
+  "site": "Parser.cs:513",
+  "what": "`reactive` and `computed` on one member",
+  "core": "full",
+  "source": "class C { public: reactive computed i32 x => 1; }"
+ },
+ {
+  "code": "AN0032",
+  "site": "Parser.cs:582",
+  "what": "`reactive` on a property with accessors",
+  "core": "full",
+  "source": "class C { public: reactive i32 X { get => 1; } }"
+ },
+ {
+  "code": "AN0034",
+  "site": "Parser.cs:246",
+  "what": "a list of imported names with no `from`",
+  "core": "full",
+  "source": "import A, B;"
+ },
+ {
+  "code": "AN0035",
+  "site": "Parser.cs:1690",
+  "what": "`const` before something that is not a declaration",
+  "core": "full",
+  "source": "F(i32 x) { const x + 1; }"
+ },
+ {
+  "code": "AN0036",
+  "site": "Parser.cs:317",
+  "what": "`from` with a number that is too large",
+  "core": "full",
+  "source": "class T<A...> { public: static loop (X in A from 99999999999) { X Item; } }"
+ },
+ {
+  "code": "AN0042",
+  "site": "Parser.cs:296",
+  "what": "`static loop (field …)` among the members of a type",
+  "core": "full",
+  "source": "class C { public: i32 a; static loop (field F f in C) { } }"
+ },
+ {
+  "code": "AN0043",
+  "site": "Parser.cs:707",
+  "what": "`: this(…)` in a constructor's head, for `: (…)`",
+  "core": "full",
+  "source": "value P { public: i32 x; new(i32 x); new() : this(0); }"
+ },
+ {
+  "code": "AN1001",
+  "site": "Binder.cs:259",
+  "what": "a property at the top level",
+  "core": "full",
+  "source": "i32 P { get => 1; }"
+ },
+ {
+  "code": "AN1002",
+  "site": "Binder.cs:308",
+  "what": "a type declared twice",
+  "core": "full",
+  "source": "class A { } class A { }"
+ },
+ {
+  "code": "AN1003",
+  "site": "Binder.cs:341",
+  "what": "`[Primitive]` on something that is not a value type",
+  "core": "full",
+  "source": "[Primitive(\"i32\")] class V { }"
+ },
+ {
+  "code": "AN1004",
+  "site": "Binder.cs:384",
+  "what": "a value type declared as a primitive the core library already declares",
+  "core": "full",
+  "source": "[Primitive(\"i32\")] value V { }"
+ },
+ {
+  "code": "AN1008",
+  "site": "Binder.cs:519",
+  "what": "a class whose base is not a class nor an interface",
+  "core": "full",
+  "source": "value V { } class C : V { }"
+ },
+ {
+  "code": "AN1009",
+  "site": "Binder.cs:525",
+  "what": "a class that derives from a final class",
+  "core": "full",
+  "source": "final class A { } class B : A { }"
+ },
+ {
+  "code": "AN1010",
+  "site": "Binder.cs:538",
+  "what": "classes that inherit from each other",
+  "core": "full",
+  "source": "base class A : B { } base class B : A { }"
+ },
+ {
+  "code": "AN1015",
+  "site": "Binder.cs:1276",
+  "what": "an array with more than 8 dimensions",
+  "core": "full",
+  "source": "F(i32[,,,,,,,,] a) { }"
+ },
+ {
+  "code": "AN1016",
+  "site": "Binder.cs:1287",
+  "what": "a nullable `void`",
+  "core": "full",
+  "source": "F(void? a) { }"
+ },
+ {
+  "code": "AN1018",
+  "site": "Binder.cs:1382",
+  "what": "a namespace declared inside a type",
+  "core": "full",
+  "source": "class C { public: into namespace N { } }"
+ },
+ {
+  "code": "AN1019",
+  "site": "Binder.cs:1434",
+  "what": "an enum member whose value names a later member of the same enum",
+  "core": "full",
+  "source": "enum E { A = E.B, B }"
+ },
+ {
+  "code": "AN1019",
+  "site": "Binder.cs:1444",
+  "what": "an enum member whose value is a member of a string enum",
+  "core": "full",
+  "source": "enum S : str { X = \"x\" } enum E { A = S.X }"
+ },
+ {
+  "code": "AN1019",
+  "site": "Binder.cs:1455",
+  "what": "an enum member whose value divides by zero",
+  "core": "full",
+  "source": "enum E { A = 1 / 0 }"
+ },
+ {
+  "code": "AN1019",
+  "site": "Binder.cs:1518",
+  "what": "`declbits` in an enum of strings",
+  "core": "full",
+  "source": "enum S : str { A = declbits }"
+ },
+ {
+  "code": "AN1020",
+  "site": "Binder.cs:1580",
+  "what": "an enum member declared twice",
+  "core": "full",
+  "source": "enum E { A, A }"
+ },
+ {
+  "code": "AN1020",
+  "site": "Binder.cs:1611",
+  "what": "a field declared twice",
+  "core": "full",
+  "source": "class C { public: i32 a; i32 a; }"
+ },
+ {
+  "code": "AN1020",
+  "site": "Binder.cs:2196",
+  "what": "a property with the name of a field",
+  "core": "full",
+  "source": "class C { public: i32 a; i32 a { get => 1; } }"
+ },
+ {
+  "code": "AN1021",
+  "site": "Binder.cs:1619",
+  "what": "a field of type void",
+  "core": "full",
+  "source": "class C { public: void a; }"
+ },
+ {
+  "code": "AN1021",
+  "site": "Binder.cs:2220",
+  "what": "a property of type void",
+  "core": "full",
+  "source": "class C { public: void P { get { } } }"
+ },
+ {
+  "code": "AN1022",
+  "site": "Binder.cs:2418",
+  "what": "a static field of a generic type that starts with a call",
+  "core": "full",
+  "source": "class C<T> { public: static i32 x = F(); } F() : i32 => 1;"
+ },
+ {
+  "code": "AN1023",
+  "site": "Binder.cs:1784",
+  "what": "a parameter of type void",
+  "core": "full",
+  "source": "F(void a) { }"
+ },
+ {
+  "code": "AN1024",
+  "site": "Binder.cs:1789",
+  "what": "two parameters with the same name",
+  "core": "full",
+  "source": "F(i32 a, i32 a) { }"
+ },
+ {
+  "code": "AN1026",
+  "site": "Binder.cs:1814",
+  "what": "an async function without a body",
+  "core": "full",
+  "source": "base class C { public: async F(); }"
+ },
+ {
+  "code": "AN1027",
+  "site": "Binder.cs:1847",
+  "what": "a function without a body outside a base class or an interface",
+  "core": "full",
+  "source": "F() : i32;"
+ },
+ {
+  "code": "AN1029",
+  "site": "Binder.cs:2234",
+  "what": "a virtual property in a value type",
+  "core": "full",
+  "source": "value V { public: virtual i32 P { get => 1; } }"
+ },
+ {
+  "code": "AN1030",
+  "site": "Binder.cs:1917",
+  "what": "a function declared twice with the same parameters",
+  "core": "full",
+  "source": "F() { } F() { }"
+ },
+ {
+  "code": "AN1031",
+  "site": "Binder.cs:1922",
+  "what": "a method named like a field of its type",
+  "core": "full",
+  "source": "class A { public: i32 x; x() : i32 => 1; }"
+ },
+ {
+  "code": "AN1032",
+  "site": "Binder.cs:2149",
+  "what": "a constructor in an interface",
+  "core": "full",
+  "source": "interface I { new() { } }"
+ },
+ {
+  "code": "AN1033",
+  "site": "Binder.cs:2156",
+  "what": "two constructors with the same parameters",
+  "core": "full",
+  "source": "class A { public: new(i32 a) { } new(i32 b) { } }"
+ },
+ {
+  "code": "AN1034",
+  "site": "Binder.cs:2668",
+  "what": "a class that leaves an abstract method of its base without a body",
+  "core": "full",
+  "source": "base class A { public: F() : i32; } class B : A { }"
+ },
+ {
+  "code": "AN1035",
+  "site": "Binder.cs:2678",
+  "what": "two `Main` functions (in different namespaces)",
+  "core": "full",
+  "source": "Main() { } into namespace N { Main() { } }"
+ },
+ {
+  "code": "AN1036",
+  "site": "Binder.cs:2566",
+  "what": "`override` on a property that overrides nothing",
+  "core": "full",
+  "source": "class A { public: override i32 P { get => 1; } }"
+ },
+ {
+  "code": "AN1037",
+  "site": "Binder.cs:2543",
+  "what": "an override with a different result type",
+  "core": "full",
+  "source": "base class A { public: virtual F() : i32 => 1; } class B : A { public: override F() : i64 => 1; }"
+ },
+ {
+  "code": "AN1037",
+  "site": "Binder.cs:2570",
+  "what": "a property override with a different type",
+  "core": "full",
+  "source": "base class A { public: virtual i32 P { get => 1; } } class B : A { public: override i64 P { get => 1; } }"
+ },
+ {
+  "code": "AN1038",
+  "site": "Binder.cs:2568",
+  "what": "a property that replaces a virtual property without `override`",
+  "core": "full",
+  "source": "base class A { public: virtual i32 P { get => 1; } } class B : A { public: i32 P { get => 1; } }"
+ },
+ {
+  "code": "AN1039",
+  "site": "Binder.cs:2547",
+  "what": "an override of a final method",
+  "core": "full",
+  "source": "base class A { public: virtual F() : i32 => 1; } base class B : A { public: final override F() : i32 => 1; } class C : B { public: override F() : i32 => 2; }"
+ },
+ {
+  "code": "AN1039",
+  "site": "Binder.cs:2574",
+  "what": "an override of a final property",
+  "core": "full",
+  "source": "base class A { public: virtual i32 P { get => 1; } } base class B : A { public: final override i32 P { get => 1; } } class C : B { public: override i32 P { get => 2; } }"
+ },
+ {
+  "code": "AN1040",
+  "site": "Binder.cs:635",
+  "what": "a constraint that names a primitive type",
+  "core": "full",
+  "source": "F<T : i32>(T x) { }"
+ },
+ {
+  "code": "AN1041",
+  "site": "Binder.cs:1229",
+  "what": "`void` as a type argument",
+  "core": "full",
+  "source": "class B<T> { } F(B<void> b) { }"
+ },
+ {
+  "code": "AN1042",
+  "site": "Binder.cs:1858",
+  "what": "an extern function with a body",
+  "core": "full",
+  "source": "extern(\"x\") F() : i32 { return 1; }"
+ },
+ {
+  "code": "AN1044",
+  "site": "Binder.cs:2227",
+  "what": "a property with a `set` and no `get`",
+  "core": "full",
+  "source": "class A { public: i32 P { set { } } }"
+ },
+ {
+  "code": "AN1046",
+  "site": "Binder.cs:2572",
+  "what": "a property override that adds a `set` the overridden property does not have",
+  "core": "full",
+  "source": "base class A { public: virtual i32 P { get => 1; } } class B : A { public: override i32 P { get => 1; set { } } }"
+ },
+ {
+  "code": "AN1046",
+  "site": "Binder.cs:618",
+  "what": "`T : attribute` in a program whose core library has no System.Attribute",
+  "core": "minimal",
+  "source": "F<T : attribute>(T x) { }"
+ },
+ {
+  "code": "AN1046",
+  "site": "Binder.cs:627",
+  "what": "`T : number` in a program whose core library has no System.INumber",
+  "core": "minimal",
+  "source": "F<T : number>(T x) { }"
+ },
+ {
+  "code": "AN1047",
+  "site": "Binder.cs:2211",
+  "what": "`base get` in a class's property",
+  "core": "full",
+  "source": "class A { public: i32 P { base get; } }"
+ },
+ {
+  "code": "AN1047",
+  "site": "Binder.cs:2310",
+  "what": "a static constructor in an interface",
+  "core": "full",
+  "source": "interface I { static new() { } }"
+ },
+ {
+  "code": "AN1048",
+  "site": "Binder.cs:2315",
+  "what": "a static constructor with parameters",
+  "core": "full",
+  "source": "class A { static new(i32 a) { } }"
+ },
+ {
+  "code": "AN1049",
+  "site": "Binder.cs:2320",
+  "what": "two static constructors in a type",
+  "core": "full",
+  "source": "class A { static new() { } static new() { } }"
+ },
+ {
+  "code": "AN1050",
+  "site": "Binder.cs:2325",
+  "what": "a static constructor in a generic type",
+  "core": "full",
+  "source": "class A<T> { static new() { } }"
+ },
+ {
+  "code": "AN1059",
+  "site": "Attributes.cs:182",
+  "what": "an abstract attribute class used as an attribute",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nbase class TagAttribute : Attribute { } [Tag] class A { }"
+ },
+ {
+  "code": "AN1062",
+  "site": "Attributes.cs:222",
+  "what": "a named attribute argument of the wrong type",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nclass TagAttribute : Attribute { public: i32 N; } [Tag(N = \"x\")] class A { }"
+ },
+ {
+  "code": "AN1063",
+  "site": "Binder.cs:483",
+  "what": "an enum with two bases",
+  "core": "full",
+  "source": "enum E : u8, u16 { A }"
+ },
+ {
+  "code": "AN1066",
+  "site": "OperatorTable.cs:163",
+  "what": "a precedence on a built-in operator",
+  "core": "full",
+  "source": "value V { public: i32 x; op +(V a, V b) : V precedence(PrecedenceLevel.Additive) => a; }"
+ },
+ {
+  "code": "AN1069",
+  "site": "OperatorTable.cs:185",
+  "what": "a precedence that is not a level, a number or an enum constant",
+  "core": "full",
+  "source": "value V { public: i32 x; op <*>(V a, V b) : V precedence(\"x\") => a; }"
+ },
+ {
+  "code": "AN1069",
+  "site": "OperatorTable.cs:201",
+  "what": "an associativity that is not Left, Right or None",
+  "core": "full",
+  "source": "value V { public: i32 x; op <*>(V a, V b) : V precedence(135) associativity(Sideways) => a; }"
+ },
+ {
+  "code": "AN1074",
+  "site": "Binder.cs:1646",
+  "what": "`fixed` on a field that is not an inline array",
+  "core": "full",
+  "source": "class A { public: fixed i32 x; }"
+ },
+ {
+  "code": "AN1077",
+  "site": "Binder.cs:1965",
+  "what": "a destructor in a value",
+  "core": "full",
+  "source": "value V { public: destroy() { } }"
+ },
+ {
+  "code": "AN1078",
+  "site": "Binder.cs:1967",
+  "what": "a destructor with parameters",
+  "core": "full",
+  "source": "class V { public: destroy(i32 a) { } }"
+ },
+ {
+  "code": "AN1082",
+  "site": "Attributes.cs:84",
+  "what": "`[FieldOffset]` in a value whose layout is not explicit",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Runtime.InteropServices; [ValueLayout(Layout.Sequential)] value V { public: [FieldOffset(0)] i32 a; }"
+ },
+ {
+  "code": "AN1083",
+  "site": "Attributes.cs:72",
+  "what": "a negative `Size` in `[ValueLayout]`",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Runtime.InteropServices; [ValueLayout(Layout.Sequential, Size = -1)] value V { public: i32 a; }"
+ },
+ {
+  "code": "AN1084",
+  "site": "Binder.cs:199",
+  "what": "an alias for a namespace that does not exist",
+  "core": "full",
+  "source": "import Nope as X;"
+ },
+ {
+  "code": "AN1085",
+  "site": "Binder.cs:205",
+  "what": "two namespaces imported under the same alias",
+  "core": "full",
+  "source": "import System as X; import System.Collections as X;"
+ },
+ {
+  "code": "AN1085",
+  "site": "Binder.cs:214",
+  "what": "the same name imported twice",
+  "core": "full",
+  "source": "import Console from System; import Console from System;"
+ },
+ {
+  "code": "AN1086",
+  "site": "Binder.cs:2939",
+  "what": "`static` on a constant",
+  "core": "full",
+  "source": "class A { public: static const i32 X = 1; }"
+ },
+ {
+  "code": "AN1087",
+  "site": "BodyBinder.cs:858",
+  "what": "a local constant without a value",
+  "core": "full",
+  "source": "F() { const i32 x; }"
+ },
+ {
+  "code": "AN1088",
+  "site": "BodyBinder.cs:871",
+  "what": "a local constant of an array type",
+  "core": "full",
+  "source": "F() { const i32[] x = null; }"
+ },
+ {
+  "code": "AN1089",
+  "site": "Binder.cs:2969",
+  "what": "a constant value (struct) made with a function call",
+  "core": "full",
+  "source": "value P { public: i32 a; new(i32 a) { this.a = a; } } G() : i32 => 1; class A { public: const P p = new P(G()); }"
+ },
+ {
+  "code": "AN1089",
+  "site": "BodyBinder.cs:873",
+  "what": "a local constant value (struct) made from a parameter",
+  "core": "full",
+  "source": "value P { public: i32 a; new(i32 a) { this.a = a; } } F(i32 n) { const P p = new P(n); }"
+ },
+ {
+  "code": "AN1091",
+  "site": "BodyBinder.cs:868",
+  "what": "a local constant whose value is a parameter",
+  "core": "full",
+  "source": "F(i32 n) { const i32 x = n; }"
+ },
+ {
+  "code": "AN1096",
+  "site": "Binder.cs:557",
+  "what": "an `attribute` whose base does not derive from System.Attribute",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nclass B { } attribute Tag : B { }"
+ },
+ {
+  "code": "AN1097",
+  "site": "Binder.cs:1709",
+  "what": "an initializer on an array kept in the object",
+  "core": "full",
+  "source": "final class A { public: fixed i32[] items = null; new(i32 n) : fixed(n) { } }"
+ },
+ {
+  "code": "AN1420",
+  "site": "BodyBinder.cs:559",
+  "what": "a `static loop` statement in a function that is not a variadic template",
+  "core": "full",
+  "source": "F() { static loop (E in T) { } }"
+ },
+ {
+  "code": "AN1420",
+  "site": "Variadic.cs:147",
+  "what": "a `static loop` of members in a type without a pack",
+  "core": "full",
+  "source": "class A { public: static loop (E in T) { E Item; } }"
+ },
+ {
+  "code": "AN1422",
+  "site": "Variadic.cs:401",
+  "what": "a `static loop` over a name that is not the template's pack",
+  "core": "full",
+  "source": "class A<T...> { public: static loop (E in U) { E Item; } } F() { A<i32> a = new A<i32>(); }"
+ },
+ {
+  "code": "AN1425",
+  "site": "Derive.cs:126",
+  "what": "`derive` on a function outside an interface",
+  "core": "full",
+  "source": "derive F() { }"
+ },
+ {
+  "code": "AN1432",
+  "site": "Binder.cs:1795",
+  "what": "a `variadic` parameter that is not the last",
+  "core": "full",
+  "source": "F(variadic i32[] a, i32 b) { }"
+ },
+ {
+  "code": "AN2001",
+  "site": "BodyBinder.cs:2092",
+  "what": "a block lambda that does not return its value",
+  "core": "full",
+  "source": "F() { func : i32 f = () => { }; }"
+ },
+ {
+  "code": "AN2001",
+  "site": "BodyBinder.cs:285",
+  "what": "an async function that does not return its value",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Threading.Tasks; async F() : Task<i32> { }"
+ },
+ {
+  "code": "AN2002",
+  "site": "BodyBinder.cs:330",
+  "what": "`: base(...)` in a constructor of a type without a base class",
+  "core": "full",
+  "source": "value V { public: i32 a; new(i32 a) : base(1) { } }"
+ },
+ {
+  "code": "AN2004",
+  "site": "BodyBinder.cs:491",
+  "what": "a local named like a parameter",
+  "core": "full",
+  "source": "F(i32 a) { i32 a = 1; }"
+ },
+ {
+  "code": "AN2007",
+  "site": "BodyBinder.cs:657",
+  "what": "throwing a number",
+  "core": "full",
+  "source": "F() { throw 1; }"
+ },
+ {
+  "code": "AN2008",
+  "site": "BodyBinder.cs:697",
+  "what": "return without a value in a function that returns one",
+  "core": "full",
+  "source": "F() : i32 { return; }"
+ },
+ {
+  "code": "AN2009",
+  "site": "BodyBinder.cs:702",
+  "what": "return with a value in a function that returns nothing",
+  "core": "full",
+  "source": "F() { return 1; }"
+ },
+ {
+  "code": "AN2010",
+  "site": "BodyBinder.cs:709",
+  "what": "break outside a loop or switch",
+  "core": "full",
+  "source": "F() { break; }"
+ },
+ {
+  "code": "AN2011",
+  "site": "BodyBinder.cs:713",
+  "what": "continue outside a loop",
+  "core": "full",
+  "source": "F() { continue; }"
+ },
+ {
+  "code": "AN2012",
+  "site": "BodyBinder.cs:719",
+  "what": "delete of something that is not an object",
+  "core": "full",
+  "source": "F() { i32 x = 1; delete x; }"
+ },
+ {
+  "code": "AN2014",
+  "site": "BodyBinder.cs:804",
+  "what": "loop counter that is not an integer",
+  "core": "full",
+  "source": "F() { loop (f64 i = 0..3) { } }"
+ },
+ {
+  "code": "AN2015",
+  "site": "BodyBinder.cs:838",
+  "what": "void local variable",
+  "core": "full",
+  "source": "F() { void x; }"
+ },
+ {
+  "code": "AN2016",
+  "site": "BodyBinder.cs:846",
+  "what": "local without a value of a type with no default",
+  "core": "full",
+  "source": "class C { } F() { C c; }"
+ },
+ {
+  "code": "AN2017",
+  "site": "BodyBinder.cs:900",
+  "what": "catch of a type that is not an object type",
+  "core": "full",
+  "source": "F() { try { } catch (i32 e) { } }"
+ },
+ {
+  "code": "AN2019",
+  "site": "BodyBinder.cs:1051",
+  "what": "string literal in a program without the core library's string",
+  "core": "minimal",
+  "source": "F() { \"x\"; }"
+ },
+ {
+  "code": "AN2019",
+  "site": "BodyBinder.cs:1789",
+  "what": "nameof of a name in a program without the core library's string",
+  "core": "minimal",
+  "source": "F(i32 x) { nameof(x); }"
+ },
+ {
+  "code": "AN2019",
+  "site": "BodyBinder.cs:1849",
+  "what": "nameof of a type in a program without the core library's string",
+  "core": "minimal",
+  "source": "F() { nameof(i32[]); }"
+ },
+ {
+  "code": "AN2020",
+  "site": "BodyBinder.cs:1161",
+  "what": "as between types that are not object types",
+  "core": "full",
+  "source": "F(i32 x) : i64? => x as i64;"
+ },
+ {
+  "code": "AN2021",
+  "site": "BodyBinder.cs:1174",
+  "what": "new array of more than 8 dimensions",
+  "core": "full",
+  "source": "F() { new i32[1,1,1,1,1,1,1,1,1]; }"
+ },
+ {
+  "code": "AN2022",
+  "site": "BodyBinder.cs:1176",
+  "what": "new array of a type with no zero value",
+  "core": "full",
+  "source": "class C { } F() : C[] => new C[3];"
+ },
+ {
+  "code": "AN2023",
+  "site": "BodyBinder.cs:1182",
+  "what": "array length that is not an integer",
+  "core": "full",
+  "source": "F() : i32[] => new i32[1.5];"
+ },
+ {
+  "code": "AN2024",
+  "site": "BodyBinder.cs:1204",
+  "what": "empty array literal with no type to take",
+  "core": "full",
+  "source": "F() { []; }"
+ },
+ {
+  "code": "AN2025",
+  "site": "BodyBinder.cs:1224",
+  "what": "typeof in a program without the core library's type class",
+  "core": "minimal",
+  "source": "F() { typeof(i32); }"
+ },
+ {
+  "code": "AN2025",
+  "site": "BodyBinder.cs:1737",
+  "what": "array literal for a 2-dimensional array without a level of brackets per dimension",
+  "core": "full",
+  "source": "F() { i32[,] a = [1, 2]; }"
+ },
+ {
+  "code": "AN2026",
+  "site": "BodyBinder.cs:1233",
+  "what": "range used as a value outside a loop or pattern",
+  "core": "full",
+  "source": "F() : i32 => 1..3;"
+ },
+ {
+  "code": "AN2026",
+  "site": "BodyBinder.cs:1745",
+  "what": "rows of different lengths in a 2-dimensional array literal",
+  "core": "full",
+  "source": "F() { i32[,] a = [[1, 2], [3]]; }"
+ },
+ {
+  "code": "AN2027",
+  "site": "BodyBinder.cs:2218",
+  "what": "GetLength without its dimension",
+  "core": "full",
+  "source": "F(i32[,] a) : i32 => a.GetLength();"
+ },
+ {
+  "code": "AN2028",
+  "site": "BodyBinder.cs:1295",
+  "what": "integer literal that fits in no integer type",
+  "core": "full",
+  "source": "F() : i32 => 999999999999999999999999999999999999999999999999999999;"
+ },
+ {
+  "code": "AN2030",
+  "site": "BodyBinder.cs:1321",
+  "what": "base used as a value",
+  "core": "full",
+  "source": "class B { } class C : B { F() : B => base; }"
+ },
+ {
+  "code": "AN2031",
+  "site": "BodyBinder.cs:1336",
+  "what": "function named without calling it",
+  "core": "full",
+  "source": "G() { } F() : i32 => G;"
+ },
+ {
+  "code": "AN2031",
+  "site": "BodyBinder.cs:1568",
+  "what": "method of a value named without calling it",
+  "core": "full",
+  "source": "class C { public: G() { } } F(C c) : i32 => c.G;"
+ },
+ {
+  "code": "AN2032",
+  "site": "BodyBinder.cs:1338",
+  "what": "type used as a value",
+  "core": "full",
+  "source": "class C { } F() : i32 => C;"
+ },
+ {
+  "code": "AN2034",
+  "site": "BodyBinder.cs:1327",
+  "what": "instance property read in a static function",
+  "core": "full",
+  "source": "class C { i32 P { get => 1; } static F() : i32 => P; }"
+ },
+ {
+  "code": "AN2034",
+  "site": "BodyBinder.cs:1349",
+  "what": "instance field read in a static function",
+  "core": "full",
+  "source": "class C { i32 f; static F() : i32 => f; }"
+ },
+ {
+  "code": "AN2036",
+  "site": "BodyBinder.cs:1416",
+  "what": "instance field read through the type",
+  "core": "full",
+  "source": "class C { public: i32 f; } F() : i32 => C.f;"
+ },
+ {
+  "code": "AN2036",
+  "site": "BodyBinder.cs:1422",
+  "what": "instance property read through the type",
+  "core": "full",
+  "source": "class C { public: i32 P { get => 1; } } F() : i32 => C.P;"
+ },
+ {
+  "code": "AN2037",
+  "site": "BodyBinder.cs:3766",
+  "what": "static member of a type parameter that no constraint declares",
+  "core": "full",
+  "source": "F<T>() : i32 => T.Nope;"
+ },
+ {
+  "code": "AN2038",
+  "site": "BodyBinder.cs:1639",
+  "what": "static property read through a value",
+  "core": "full",
+  "source": "class C { public: static i32 P { get => 1; } } F(C c) : i32 => c.P;"
+ },
+ {
+  "code": "AN2039",
+  "site": "BodyBinder.cs:1571",
+  "what": "unknown member of an array",
+  "core": "full",
+  "source": "F(i32[] a) : i32 => a.Nope;"
+ },
+ {
+  "code": "AN2039",
+  "site": "BodyBinder.cs:1637",
+  "what": "loop over a collection whose iterator has no Current property",
+  "core": "full",
+  "source": "class It { public: Next() : bool => false; } class C { public: Iterator() : It => new It(); } F(C c) { loop (i32 x in c) { } }"
+ },
+ {
+  "code": "AN2040",
+  "site": "BodyBinder.cs:1546",
+  "what": "member read on an object that may be null",
+  "core": "full",
+  "source": "class C { public: i32 f; } F(C? c) : i32 => c.f;"
+ },
+ {
+  "code": "AN2040",
+  "site": "BodyBinder.cs:2214",
+  "what": "method called on an object that may be null",
+  "core": "full",
+  "source": "class C { public: M() { } } F(C? c) { c.M(); }"
+ },
+ {
+  "code": "AN2042",
+  "site": "BodyBinder.cs:1703",
+  "what": "indexing something that cannot be indexed",
+  "core": "full",
+  "source": "F(i32 x) : i32 => x[0];"
+ },
+ {
+  "code": "AN2043",
+  "site": "BodyBinder.cs:1680",
+  "what": "pointer indexed with two indexes",
+  "core": "full",
+  "source": "unsafe F(i32* p) : i32 => p[0, 1];"
+ },
+ {
+  "code": "AN2043",
+  "site": "BodyBinder.cs:1706",
+  "what": "one-dimensional array indexed with two indexes",
+  "core": "full",
+  "source": "F(i32[] a) : i32 => a[0, 1];"
+ },
+ {
+  "code": "AN2044",
+  "site": "BodyBinder.cs:1685",
+  "what": "pointer index that is not an integer",
+  "core": "full",
+  "source": "unsafe F(i32* p) : i32 => p[1.5];"
+ },
+ {
+  "code": "AN2044",
+  "site": "BodyBinder.cs:1695",
+  "what": "fixed buffer index that is not an integer",
+  "core": "full",
+  "source": "class C { public: fixed i32[4] b; } F(C c) : i32 => c.b[1.5];"
+ },
+ {
+  "code": "AN2044",
+  "site": "BodyBinder.cs:1712",
+  "what": "array index that is not an integer",
+  "core": "full",
+  "source": "F(i32[] a) : i32 => a[1.5];"
+ },
+ {
+  "code": "AN2044",
+  "site": "BodyBinder.cs:2223",
+  "what": "GetLength dimension that is not an integer",
+  "core": "full",
+  "source": "F(i32[,] a) : i32 => a.GetLength(1.5);"
+ },
+ {
+  "code": "AN2045",
+  "site": "BodyBinder.cs:1927",
+  "what": "call of an unknown function",
+  "core": "full",
+  "source": "F() { Nope(); }"
+ },
+ {
+  "code": "AN2046",
+  "site": "BodyBinder.cs:1936",
+  "what": "instance method called in a static function",
+  "core": "full",
+  "source": "class C { G() { } static F() { G(); } }"
+ },
+ {
+  "code": "AN2047",
+  "site": "BodyBinder.cs:1605",
+  "what": "base property read in a static function",
+  "core": "full",
+  "source": "class B { public: i32 P { get => 1; } } class C : B { static F() : i32 => base.P; }"
+ },
+ {
+  "code": "AN2048",
+  "site": "BodyBinder.cs:1628",
+  "what": "base property that no base class or interface has",
+  "core": "full",
+  "source": "class C { F() : i32 => base.P; }"
+ },
+ {
+  "code": "AN2049",
+  "site": "BodyBinder.cs:1949",
+  "what": "base call of a method that has no body in the base class",
+  "core": "full",
+  "source": "base class B { public: M() : i32; } class C : B { public: override M() : i32 => base.M(); }"
+ },
+ {
+  "code": "AN2050",
+  "site": "BodyBinder.cs:1979",
+  "what": "call of a function the type does not have",
+  "core": "full",
+  "source": "class C { } F() { C.Nope(); }"
+ },
+ {
+  "code": "AN2051",
+  "site": "BodyBinder.cs:1996",
+  "what": "call of a function the namespace does not have",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() { System.Nope(); }"
+ },
+ {
+  "code": "AN2053",
+  "site": "BodyBinder.cs:2287",
+  "what": "call of a method the interface does not have",
+  "core": "full",
+  "source": "interface I { } F(I x) { x.Nope(); }"
+ },
+ {
+  "code": "AN2054",
+  "site": "BodyBinder.cs:2330",
+  "what": "static method called through a value",
+  "core": "full",
+  "source": "class C { public: static G() { } } F(C c) { c.G(); }"
+ },
+ {
+  "code": "AN2055",
+  "site": "BodyBinder.cs:2007",
+  "what": "local called with type arguments",
+  "core": "full",
+  "source": "F(i32 x) { x<i32>(1); }"
+ },
+ {
+  "code": "AN2055",
+  "site": "BodyBinder.cs:2031",
+  "what": "call of a value that is not a function",
+  "core": "full",
+  "source": "F(i32 x) { x(1); }"
+ },
+ {
+  "code": "AN2056",
+  "site": "BodyBinder.cs:2024",
+  "what": "function pointer called with the wrong number of arguments",
+  "core": "full",
+  "source": "unsafe F(func*<i32> : i32 f) : i32 => f();"
+ },
+ {
+  "code": "AN2056",
+  "site": "BodyBinder.cs:2033",
+  "what": "function value called with the wrong number of arguments",
+  "core": "full",
+  "source": "F(func<i32> : i32 f) : i32 => f();"
+ },
+ {
+  "code": "AN2057",
+  "site": "BodyBinder.cs:2627",
+  "what": "call that no overload takes",
+  "core": "full",
+  "source": "G(i32 a) { } G(bool a) { } F() { G(1.5); }"
+ },
+ {
+  "code": "AN2059",
+  "site": "BodyBinder.cs:2874",
+  "what": "new on something that is not a class or value",
+  "core": "full",
+  "source": "enum E { A } F() : E => new E();"
+ },
+ {
+  "code": "AN2060",
+  "site": "BodyBinder.cs:2876",
+  "what": "new on a static class",
+  "core": "full",
+  "source": "static class S { } F() { new S(); }"
+ },
+ {
+  "code": "AN2062",
+  "site": "BodyBinder.cs:2884",
+  "what": "new with arguments on a type without a constructor",
+  "core": "full",
+  "source": "class C { } F() : C => new C(1);"
+ },
+ {
+  "code": "AN2066",
+  "site": "BodyBinder.cs:3097",
+  "what": "taking an address with `&x` outside unsafe code",
+  "core": "full",
+  "source": "F(i32 x) : i32 { i32* p = &x; return 0; }"
+ },
+ {
+  "code": "AN2067",
+  "site": "BodyBinder.cs:1678",
+  "what": "indexing a pointer outside unsafe code",
+  "core": "full",
+  "source": "F(i32* p) : i32 => p[0];"
+ },
+ {
+  "code": "AN2067",
+  "site": "BodyBinder.cs:3104",
+  "what": "dereferencing a pointer outside unsafe code",
+  "core": "full",
+  "source": "F(i32* p) : i32 => *p;"
+ },
+ {
+  "code": "AN2068",
+  "site": "BodyBinder.cs:3107",
+  "what": "`*` on something that is not a pointer",
+  "core": "full",
+  "source": "F(i32 x) : i32 { unsafe { return *x; } }"
+ },
+ {
+  "code": "AN2071",
+  "site": "BodyBinder.cs:3142",
+  "what": "assigning to a literal",
+  "core": "full",
+  "source": "F() { 1 = 2; }"
+ },
+ {
+  "code": "AN2072",
+  "site": "BodyBinder.cs:3144",
+  "what": "assigning to the result of a call",
+  "core": "full",
+  "source": "G() : i32 => 1; F() { G() = 2; }"
+ },
+ {
+  "code": "AN2073",
+  "site": "BodyBinder.cs:3293",
+  "what": "`<<=` on a float",
+  "core": "full",
+  "source": "F(f64 x) { x <<= 1; }"
+ },
+ {
+  "code": "AN2073",
+  "site": "BodyBinder.cs:3424",
+  "what": "a shift on a float",
+  "core": "full",
+  "source": "F(f64 x) : f64 => x << 1;"
+ },
+ {
+  "code": "AN2074",
+  "site": "BodyBinder.cs:3304",
+  "what": "`&=` on a float",
+  "core": "full",
+  "source": "F(f64 x) { x &= 1; }"
+ },
+ {
+  "code": "AN2075",
+  "site": "BodyBinder.cs:3411",
+  "what": "comparing with null a value that is never null",
+  "core": "full",
+  "source": "F(i32 x) : bool => x == null;"
+ },
+ {
+  "code": "AN2075",
+  "site": "BodyBinder.cs:4488",
+  "what": "a `null` pattern on a value that is never null",
+  "core": "full",
+  "source": "F(i32 x) : bool => x is null;"
+ },
+ {
+  "code": "AN2076",
+  "site": "BodyBinder.cs:3438",
+  "what": "`<` on bools",
+  "core": "full",
+  "source": "F(bool a, bool b) : bool => a < b;"
+ },
+ {
+  "code": "AN2077",
+  "site": "BodyBinder.cs:3447",
+  "what": "`==` on a value type without that operator",
+  "core": "full",
+  "source": "value V { public: i32 a; } F(V a, V b) : bool => a == b;"
+ },
+ {
+  "code": "AN2079",
+  "site": "BodyBinder.cs:4057",
+  "what": "`??` on a left side that is never null",
+  "core": "full",
+  "source": "F(i32 a) : i32 => a ?? 1;"
+ },
+ {
+  "code": "AN2082",
+  "site": "BodyBinder.cs:4339",
+  "what": "a downcast to a nullable type",
+  "core": "full",
+  "source": "base class A { } class B : A { } F(A a) : B? => (B?)a;"
+ },
+ {
+  "code": "AN2083",
+  "site": "BodyBinder.cs:4349",
+  "what": "a pointer cast outside unsafe code",
+  "core": "full",
+  "source": "F(i64 a) : i32* => (i32*)a;"
+ },
+ {
+  "code": "AN2085",
+  "site": "BodyBinder.cs:4374",
+  "what": "a switch expression with no arms",
+  "core": "full",
+  "source": "F(i32 a) : i32 => a switch { };"
+ },
+ {
+  "code": "AN2086",
+  "site": "BodyBinder.cs:4499",
+  "what": "a relational pattern on a bool",
+  "core": "full",
+  "source": "F(bool a) : bool => a is > true;"
+ },
+ {
+  "code": "AN2089",
+  "site": "BodyBinder.cs:4933",
+  "what": "a type pattern that can never match",
+  "core": "full",
+  "source": "F(i32 a) : bool => a is bool;"
+ },
+ {
+  "code": "AN2090",
+  "site": "BodyBinder.cs:4946",
+  "what": "a pattern comparing with something that is not a constant",
+  "core": "full",
+  "source": "F(i32 a, i32 b) : bool => a is > b;"
+ },
+ {
+  "code": "AN2092",
+  "site": "BodyBinder.cs:3768",
+  "what": "a static method called on a type parameter with no constraint declaring it",
+  "core": "full",
+  "source": "F<T>() : i32 => T.Make();"
+ },
+ {
+  "code": "AN2096",
+  "site": "BodyBinder.cs:3257",
+  "what": "`x[i] += v` on an object with `SetAt`",
+  "core": "full",
+  "source": "class C { public: i32 v; SetAt(i32 i, i32 x) { v = x; } At(i32 i) : i32 => v; } F(C c) { c[0] += 1; }"
+ },
+ {
+  "code": "AN2097",
+  "site": "BodyBinder.cs:4013",
+  "what": "joining to a string a value with no `ToString()`",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nvalue P { public: i32 a; } F(P p) : str => \"a\" + p;"
+ },
+ {
+  "code": "AN2099",
+  "site": "BodyBinder.cs:2048",
+  "what": "a lambda with more parameters than the function type takes",
+  "core": "full",
+  "source": "F() { func<i32> : i32 f = (a, b) => a; }"
+ },
+ {
+  "code": "AN2099",
+  "site": "BodyBinder.cs:3273",
+  "what": "`+=` on a type parameter whose required `op +` does not give its type",
+  "core": "full",
+  "source": "F<T : op +(T, T) : i32>(T x) { x += x; }"
+ },
+ {
+  "code": "AN2099",
+  "site": "BodyBinder.cs:3279",
+  "what": "`+=` on a value whose `op +` does not give its type",
+  "core": "full",
+  "source": "value V { public: i32 a; op +(V x, V y) : i32 => 1; } F(V v) { v += v; }"
+ },
+ {
+  "code": "AN2100",
+  "site": "BodyBinder.cs:2058",
+  "what": "a lambda parameter whose type cannot be inferred",
+  "core": "full",
+  "source": "F() { (x => x)(1); }"
+ },
+ {
+  "code": "AN2101",
+  "site": "Binder.cs:3433",
+  "what": "a type argument (in a declared type) that is not one of the listed types",
+  "core": "full",
+  "source": "class B<T : [u8, u16]> { } F(B<i32>? b) { }"
+ },
+ {
+  "code": "AN2101",
+  "site": "BodyBinder.cs:2770",
+  "what": "a call whose type argument is not one of the listed types",
+  "core": "full",
+  "source": "G<T : [u8, u16]>(T x) : T => x; F() : i32 => G(1);"
+ },
+ {
+  "code": "AN2110",
+  "site": "BodyBinder.cs:219",
+  "what": "`yield` in a function that does not give an `Iterator<T>`",
+  "core": "full",
+  "source": "F() : i32 { yield 1; }"
+ },
+ {
+  "code": "AN2111",
+  "site": "BodyBinder.cs:667",
+  "what": "`yield` inside a lambda",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() : Iterator<i32> { func<> f = () => { yield 1; }; yield 2; }"
+ },
+ {
+  "code": "AN2112",
+  "site": "BodyBinder.cs:678",
+  "what": "`return value;` in a function with `yield`",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() : Iterator<i32> { yield 1; return 2; }"
+ },
+ {
+  "code": "AN2113",
+  "site": "BodyBinder.cs:673",
+  "what": "`yield` inside a `catch`",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() : Iterator<i32> { try { yield 1; } catch (Exception e) { yield 2; } }"
+ },
+ {
+  "code": "AN2114",
+  "site": "BodyBinder.cs:228",
+  "what": "an async function that does not give a `Task`",
+  "core": "full",
+  "source": "async F() : i32 => 1;"
+ },
+ {
+  "code": "AN2115",
+  "site": "BodyBinder.cs:1072",
+  "what": "`await` outside an async function",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Threading.Tasks; async G() : Task { } F() { await G(); }"
+ },
+ {
+  "code": "AN2116",
+  "site": "BodyBinder.cs:1074",
+  "what": "`await` inside a `catch`",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Threading.Tasks; async G() : Task { } async F() : Task { try { } catch (Exception e) { await G(); } }"
+ },
+ {
+  "code": "AN2117",
+  "site": "BodyBinder.cs:1086",
+  "what": "`await` on something that is not a task",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nimport System.Threading.Tasks; async F() : Task { await 1; }"
+ },
+ {
+  "code": "AN2119",
+  "site": "BodyBinder.cs:2144",
+  "what": "`&F` of a function with a parameter C cannot hold",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nG(str s) { } H(void* p) { } F() { unsafe { H((void*)&G); } }"
+ },
+ {
+  "code": "AN2121",
+  "site": "BodyBinder.cs:3038",
+  "what": "`p++` on a pointer outside unsafe code",
+  "core": "full",
+  "source": "F(i32* p) { p++; }"
+ },
+ {
+  "code": "AN2121",
+  "site": "BodyBinder.cs:3285",
+  "what": "`p += n` on a pointer outside unsafe code",
+  "core": "full",
+  "source": "F(i32* p) { p += 1; }"
+ },
+ {
+  "code": "AN2122",
+  "site": "BodyBinder.cs:3287",
+  "what": "`*=` on a pointer",
+  "core": "full",
+  "source": "F(i32* p) { unsafe { p *= 2; } }"
+ },
+ {
+  "code": "AN2122",
+  "site": "BodyBinder.cs:3520",
+  "what": "subtracting pointers to different types",
+  "core": "full",
+  "source": "F(i32* p, i64* q) : i64 { unsafe { return p - q; } }"
+ },
+ {
+  "code": "AN2122",
+  "site": "BodyBinder.cs:3525",
+  "what": "adding two pointers",
+  "core": "full",
+  "source": "F(i32* p, i32* q) : i64 { unsafe { return p + q; } }"
+ },
+ {
+  "code": "AN2124",
+  "site": "BodyBinder.cs:2805",
+  "what": "a type argument that the generic function's cast `(T)n` cannot be made from (also reports AN2094)",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nvalue P { public: i32 a; } G<T : number>(i64 n) : T => (T)n; F() { G<P>(1); }"
+ },
+ {
+  "code": "AN2141",
+  "site": "BodyBinder.cs:1791",
+  "what": "`nameof` of something that is not a name",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() : str => nameof(1);"
+ },
+ {
+  "code": "AN2141",
+  "site": "BodyBinder.cs:1795",
+  "what": "`nameof` of a name that does not exist",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nF() : str => nameof(zzz);"
+ },
+ {
+  "code": "AN2146",
+  "site": "BodyBinder.cs:959",
+  "what": "an expression nested more than 512 levels (600 postfix `!`)",
+  "core": "full",
+  "source": "F(i32 x) : i32 => x!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!;"
+ },
+ {
+  "code": "AN2148",
+  "site": "Quoting.cs:40",
+  "what": "a block lambda given to a `const func` parameter",
+  "core": "full",
+  "source": "import System;\nimport System.Collections;\nG(const func<i32> : bool f) { } F() { G(x => { return x > 1; }); }"
+ },
+ {
+  "code": "AN2152",
+  "site": "BodyBinder.cs:4650",
+  "what": "`with` replacing the same field twice",
+  "core": "full",
+  "source": "record class R { public: i32 x; } F(R r) : R => r with { x = 1, x = 2 };"
+ },
+ {
+  "code": "AN2153",
+  "site": "BodyBinder.cs:207",
+  "what": "a parameter named `this`",
+  "core": "full",
+  "source": "F(i32 this) { }"
+ },
+ {
+  "code": "AN2153",
+  "site": "BodyBinder.cs:493",
+  "what": "a local variable named `this`",
+  "core": "full",
+  "source": "F() { i32 this = 1; }"
+ }
+]
