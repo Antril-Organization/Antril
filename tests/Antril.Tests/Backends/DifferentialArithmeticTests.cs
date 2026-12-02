@@ -174,7 +174,8 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
         var source = new StringBuilder();
         foreach (var t in types)
             source.Append($"Dv_{t.Name}({t.Name} d) : {t.Name} => d == 0{t.Name} ? 7{t.Name} : d;\n");
-        var main = new StringBuilder("public Main() : i32\n{\n");
+        // A void entry keeps the Wasm launcher from printing a return value after the results.
+        var main = new StringBuilder("public Main()\n{\n");
         List<(string, string, string)> lines = [];
         for (int k = 0; k < functions; k++)
         {
@@ -190,7 +191,7 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
                 lines.Add((text, body.Eval(args).ToString(), function));
             }
         }
-        main.Append("\treturn 0;\n}\n");
+        main.Append("}\n");
         return (source.Append(main).ToString(), lines);
     }
 
@@ -349,12 +350,16 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
 
     private void Compare(string label, Func<string, string, bool> same, string backend, List<(string Call, string Expected, string Function)> lines, string output)
     {
-        var printed = output.Split('\n');
+        if (output.EndsWith('\n'))
+            output = output[..^1];
+        var printed = output.Length == 0 ? [] : output.Split('\n');
+        Check($"{label}, {backend}: the output has exactly {lines.Count} results", printed.Length == lines.Count,
+            $"printed {printed.Length} lines");
         int wrong = 0;
         for (int i = 0; i < lines.Count; i++)
         {
             string got = i < printed.Length ? printed[i] : "(nothing)";
-            if (same(lines[i].Expected, got))
+            if (i < printed.Length && same(lines[i].Expected, got))
                 continue;
             if (wrong++ < 4)
                 Check($"{label}, {backend}: {lines[i].Call} is {lines[i].Expected}", false, $"printed {got}\n      {lines[i].Function}");

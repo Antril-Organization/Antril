@@ -24,6 +24,10 @@ public sealed class ConstantAndConstraintTests : CheckedTest
     }
 
     [Fact]
+    public void A_string_to_enum_cast_that_cannot_be_evaluated_reports_a_constant_error() =>
+        Refused("a string-to-enum constant cast", "enum Word { Hello } const Word W = (Word)\"missing\";", "AN1091", "`W`");
+
+    [Fact]
     public void Constants_of_every_kind_are_worked_out_when_compiling() => Prints("every operator on constants", """
         public enum Color { Red = 1, Green = 2, Blue = 4 }
         public bitflag enum Bits { A = 1, B = 2, C = 4 }

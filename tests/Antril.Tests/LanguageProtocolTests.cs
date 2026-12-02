@@ -338,6 +338,10 @@ public sealed class LanguageProtocolTests : CheckedTest
         Ask("lsp.close", new JsonObject { ["uri"] = uri });
         Check("a closed document answers nothing", At("lsp.hover", uri, text, "p.Su") is null && ((JsonArray)Ask("lsp.symbols", new JsonObject { ["uri"] = uri })!).Count == 0);
         Check("the workspace is still there for the catalog", ((JsonArray)Ask("lsp.workspaceSymbols", new JsonObject { ["query"] = "StringBuilder" })!).Count > 0);
+        var afterClose = (JsonArray)Ask("lsp.workspaceSymbols", new JsonObject { ["query"] = "Grow" })!;
+        Check("the first reference is still public-only after closing the last document",
+            !afterClose.Any(hit => hit!["name"]!.GetValue<string>() == "Grow" && hit["container"]!.GetValue<string>() == "System.Text.StringBuilder"),
+            afterClose.ToJsonString());
         Ask("lsp.reset");
         Check("after a reset there is no catalog to search or decompile from", ((JsonArray)Ask("lsp.workspaceSymbols", new JsonObject { ["query"] = "StringBuilder" })!).Count == 0
             && Ask("lsp.decompile", new JsonObject { ["type"] = "System.Console" }) is null);

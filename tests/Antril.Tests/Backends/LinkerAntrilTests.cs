@@ -218,12 +218,31 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             Check($"larva build App.queen ({backend}) links the RefCount library as its own domain", code == 0 && File.Exists(exe), text.Trim());
             if (code != 0)
                 continue;
-            using var process = Process.Start(new ProcessStartInfo(exe) { RedirectStandardOutput = true })!;
-            string[] lines = process.StandardOutput.ReadToEnd().Split((char)10).Select(l => l.Trim()).ToArray();
-            process.WaitForExit(30_000);
+            var run = RunLinkedExecutable(exe);
+            Check($"the program ({backend}) exits successfully", run.Code == 0, run.Error);
+            string[] lines = run.Output.Split((char)10).Select(l => l.Trim()).ToArray();
             Check($"the program ({backend}) calls the library's List and str code in its domain: Twice(4) × 10 + Shout(3) = 126", lines.Length > 0 && lines[0] == "126", string.Join(" | ", lines.Take(2)));
             Check($"a string crosses by packet ({backend}): Exchange.Pack → Lib.Greet → Exchange.Text = \"hi ana\"", lines.Length > 1 && lines[1] == "hi ana", string.Join(" | ", lines.Take(2)));
         }
+    }
+
+    private static (int Code, string Output, string Error) RunLinkedExecutable(string exe)
+    {
+        using var process = Process.Start(new ProcessStartInfo(exe)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        })!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        bool exited = process.WaitForExit(30_000);
+        if (!exited)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            process.WaitForExit();
+        }
+        return (exited ? process.ExitCode : -1, output.Result,
+            exited ? error.Result : "Process timed out after 30 seconds.\n" + error.Result);
     }
 
     /// <summary>
@@ -576,9 +595,9 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             Check($"larva build ({backend}) links the program with Shapes.dll", code == 0 && File.Exists(exe), text.Trim());
             if (code != 0)
                 continue;
-            using var process = Process.Start(new ProcessStartInfo(exe) { RedirectStandardOutput = true })!;
-            string[] lines = process.StandardOutput.ReadToEnd().Split((char)10).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
-            process.WaitForExit(30_000);
+            var run = RunLinkedExecutable(exe);
+            Check($"the program ({backend}) exits successfully", run.Code == 0, run.Error);
+            string[] lines = run.Output.Split((char)10).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
             Check($"the program ({backend}) sees its three assemblies, Shapes' types and their documentation", lines.SequenceEqual(expected), string.Join(" | ", lines));
         }
     }

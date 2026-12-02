@@ -461,11 +461,13 @@ namespace Antril.Services
                 // a nullable joined to a string or given as an `any?` (null stays nothing or null),
                 case H.BlockExpr { Statements: [H.LocalStmt { Value: { } held } spilled], Value: H.ConditionalExpr { Condition: H.BinaryExpr { Op: H.BinaryOp.Equal, Left: H.LocalExpr value } } }
                     when value.Local == spilled.Local:
-                    return Expr(held, minimum);
+                    return e.Type is H.NullableType { Inner: H.NamedType any } && catalog.Resolve(any, assembly)?.FullName == "System.Any"
+                        ? Wrap($"({Type(e.Type)}){Expr(held, 14)}", 14, minimum)
+                        : Expr(held, minimum);
                 // `x as T` of a value, an array or a function an `any` holds.
                 case H.BlockExpr { Statements: [H.LocalStmt { Value: { } held } spilled], Value: H.ConditionalExpr { Condition: H.IsExpr { Value: H.LocalExpr value, Pattern: H.TypePattern tested } } }
                     when value.Local == spilled.Local:
-                    return Wrap($"{Expr(held, 10)} as {Type(tested.Type)}", 10, minimum);
+                    return Wrap($"{Tested(held)} as {Type(tested.Type)}", 10, minimum);
                 case H.BlockExpr b:
                 {
                     var inner = new StringBuilder();
@@ -517,7 +519,7 @@ namespace Antril.Services
                         return Wrap($"{Expr(arguments[0], 14)} {symbol} {Expr(arguments[1], 14)}", 0, minimum);
                     int level = symbol switch
                     {
-                        "|" => 6, "^" => 7, "&" => 8, "==" or "!=" => 9, "<" or "<=" or ">" or ">=" => 10, "+" or "-" => 12, _ => 13,
+                        "|" => 6, "^" => 7, "&" => 8, "==" or "!=" => 9, "<" or "<=" or ">" or ">=" => 10, "<<" or ">>" => 11, "+" or "-" => 12, _ => 13,
                     };
                     return Wrap($"{Expr(arguments[0], level)} {symbol} {Expr(arguments[1], level + 1)}", level, minimum);
                 }

@@ -674,10 +674,12 @@ namespace Antril.Pack
         private JsonNode WorkspaceSymbols(string query)
         {
             var result = new JsonArray();
-            if (AnyCatalog() is not { } catalog || query.Length == 0)
+            var analysis = analyses.Values.FirstOrDefault();
+            var catalog = analysis?.Catalog ?? (lastWorkspace is { } ws ? HirCatalog.Create(ws.References) : null);
+            if (catalog is null || query.Length == 0)
                 return result;
             // The program's own names whatever their access (most are internal); a library's, the public ones.
-            foreach (var hit in catalog.Search(query, 400, nonPublic: true).Where(h => h.Type.Assembly.Index == 0
+            foreach (var hit in catalog.Search(query, 400, nonPublic: true).Where(h => (analysis is not null && h.Type.Assembly.Index == 0)
                 || h.Type.Access == Access.Public && h.Member is not { Access: not (Access.Public or Access.Inherited) }).Take(100))
             {
                 var spot = hit.Member?.Location ?? hit.Type.Location;

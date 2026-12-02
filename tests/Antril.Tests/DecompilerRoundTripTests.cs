@@ -44,6 +44,30 @@ public sealed class DecompilerRoundTripTests : CheckedTest
     }
 
     [Fact]
+    public void Overload_arguments_and_declared_shift_grouping_survive_printing()
+    {
+        RoundTrip("overload and shifts", """
+            import System;
+            public value Bits
+            {
+                public:
+                    op <<(Bits x, i32 y) : Bits => x;
+                    op +(Bits x, i32 y) : Bits => x;
+            }
+            public class Use
+            {
+                public:
+                    static Which(any? x) : i32 => 1;
+                    static Which(i32? x) : i32 => 2;
+                    Value(i32? x) : i32 => Which((any?)x);
+                    Checked(i32 x) : i32? => (any)x as i32;
+                    Shift(Bits x, i32 a, i32 b) : Bits => (x << a) + b;
+                    Add(Bits x, i32 a, i32 b) : Bits => x << (a + b);
+            }
+            """, ["Use", "Bits"], "Which((any?)x)", "(any)x as i32", "(x << a) + b", "x << a + b");
+    }
+
+    [Fact]
     public void Statements_written_seldom()
     {
         RoundTrip("statements", """

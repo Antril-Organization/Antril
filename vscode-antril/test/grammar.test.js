@@ -169,3 +169,12 @@ test('operators and punctuation', () => {
     has('&& text', 'keyword.operator.logical');
     has('; // running', 'punctuation.terminator.statement');
 });
+
+test('an unfinished interpolation releases the following declaration', () => {
+    for (const hole of ['{value', '{(value', '{items[0', '{ { value']) {
+        const tokens = tokenize(grammar, '$"text ' + hole + '\nclass After {}');
+        const after = scopesOf(tokens, 'After');
+        assert.ok(after.includes('entity.name.type.antril'), hole);
+        assert.ok(!after.includes('meta.interpolation.antril'), hole);
+    }
+});

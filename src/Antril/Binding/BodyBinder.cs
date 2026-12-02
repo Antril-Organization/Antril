@@ -25,15 +25,15 @@ namespace Antril.Binding
         private DiagnosticBag bag;
         private readonly DeclarationScope scope;
         private readonly SourceText source;
-        private readonly List<H.HirLocal> locals = [];
-        private readonly List<Dictionary<string, int>> scopes = [];
+        private List<H.HirLocal> locals = [];
+        private List<Dictionary<string, int>> scopes = [];
         private readonly Dictionary<string, int> parameters = new(StringComparer.Ordinal);
 
         /// <summary>What binding finds where (only while analyzing for an editor).</summary>
         private BindingRecorder? recorder;
 
         /// <summary>The source span of each scope in <see cref="scopes"/> (where its locals can be used).</summary>
-        private readonly List<TextSpan> containers = [];
+        private List<TextSpan> containers = [];
 
         /// <summary>Enclosing loops and switches, innermost last (true: a loop).</summary>
         private List<bool> breakables = [];
@@ -80,12 +80,9 @@ namespace Antril.Binding
             // A namespace's functions and fields: the program's own, then the ones the libraries referenced declare there.
             static void See(Binder binder, List<TypeSymbol> visible, string ns)
             {
-                if (binder.Modules.TryGetValue(ns, out var module) && !visible.Contains(module))
-                    visible.Add(module);
-                if (binder.ReferenceModules.Count > 0 && binder.ReferenceModules.TryGetValue(ns, out var libraries))
-                    foreach (var library in libraries)
-                        if (!visible.Contains(library))
-                            visible.Add(library);
+                foreach (var module in binder.NamespaceModules(ns))
+                    if (!visible.Contains(module))
+                        visible.Add(module);
             }
             foreach (var ns in scope.Enclosing())
                 See(binder, visible, ns);
@@ -118,6 +115,8 @@ namespace Antril.Binding
         /// <summary>Adds <paramref name="target"/> to what <paramref name="param"/> converts to (a requirement its arguments meet), once.</summary>
         private void PromiseConversion(H.GenericParamType param, H.HirType target)
         {
+            if (speculative)
+                return;
             var generics = param.Owner == H.GenericOwner.Type ? owner.Definition.Generics : method.Definition.Generics;
             if (param.Index >= generics.Count)
                 return;
@@ -132,6 +131,8 @@ namespace Antril.Binding
         /// <summary>Adds <paramref name="source"/> to what converts into <paramref name="param"/> (a requirement its arguments meet), once.</summary>
         private void PromiseConversionFrom(H.GenericParamType param, H.HirType source)
         {
+            if (speculative)
+                return;
             var generics = param.Owner == H.GenericOwner.Type ? owner.Definition.Generics : method.Definition.Generics;
             if (param.Index >= generics.Count)
                 return;
@@ -520,7 +521,7 @@ namespace Antril.Binding
         }
 
         /// <summary>Where each local is declared (recorded locals only).</summary>
-        private readonly Dictionary<int, TextSpan> localSpans = [];
+        private Dictionary<int, TextSpan> localSpans = [];
 
         private int? LookupLocal(string name)
         {
@@ -532,7 +533,7 @@ namespace Antril.Binding
             return null;
         }
 
-        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag);
+        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag, record: !speculative);
 
         // ── Statements ─────────────────────────────────────
 
@@ -833,14 +834,14 @@ namespace Antril.Binding
         }
 
         /// <summary>The local constants (<c>const T x = v;</c>) declared: their values (a value made of constants: none).</summary>
-        private readonly Dictionary<int, (H.HirConstant? Value, H.HirType Type)> localConstants = [];
+        private Dictionary<int, (H.HirConstant? Value, H.HirType Type)> localConstants = [];
 
         /// <summary>
         /// The integer literals whose type came from where they stand (`i8 j = 100`: an i8), and what folding them
         /// gives: an operator on two of them is computed when compiling and does not wrap. A suffixed or cast literal
         /// (`1i128 << 127`, `(u256)0 - (u256)1`) says its type itself and keeps the run time's arithmetic.
         /// </summary>
-        private readonly HashSet<H.Expr> contextual = new(ReferenceEqualityComparer.Instance);
+        private HashSet<H.Expr> contextual = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>The values of the local constants in scope, by name, for the constants that name them.</summary>
         private (H.HirConstant Value, H.HirType Type)? LocalConstant(string name) =>
@@ -1394,12 +1395,12 @@ namespace Antril.Binding
         {
             for (int m = 0; m < modules.Length; m++)
             {
-                if (m == enclosingModules && PickedModule(name) is var (picked, original) && picked.Fields.TryGetValue(original, out var taken))
+                if (m == enclosingModules && PickedField(name) is { } taken)
                     return taken;
                 if (modules[m].Fields.TryGetValue(name, out var field))
                     return field;
             }
-            return modules.Length == enclosingModules && PickedModule(name) is var (last, lastName) && last.Fields.TryGetValue(lastName, out var lastField) ? lastField : null;
+            return modules.Length == enclosingModules ? PickedField(name) : null;
         }
 
         private static readonly List<MethodSymbol> NoFunctions = [];
@@ -1409,17 +1410,21 @@ namespace Antril.Binding
         {
             for (int m = 0; m < modules.Length; m++)
             {
-                if (m == enclosingModules && PickedModule(name) is var (picked, original) && picked.Methods.TryGetValue(original, out var taken))
+                if (m == enclosingModules && PickedFunctions(name) is { Count: > 0 } taken)
                     return taken;
                 if (modules[m].Methods.TryGetValue(name, out var functions))
-                    return functions;
+                    return binder.ReferenceModules.ContainsKey(modules[m].Namespace)
+                        ? binder.NamespaceFunctions(modules[m].Namespace, name)
+                        : functions;
             }
-            return modules.Length == enclosingModules && PickedModule(name) is var (last, lastName) && last.Methods.TryGetValue(lastName, out var lastFunctions) ? lastFunctions : NoFunctions;
+            return modules.Length == enclosingModules ? PickedFunctions(name) : NoFunctions;
         }
 
-        /// <summary>The module of the namespace a name is taken from by the file's imports, and the name it has there.</summary>
-        private (TypeSymbol Module, string Name)? PickedModule(string name) =>
-            scope.Picked.TryGetValue(name, out var picked) && binder.Modules.TryGetValue(picked.Namespace, out var module) ? (module, picked.Name) : null;
+        private FieldSymbol? PickedField(string name) =>
+            scope.Picked.TryGetValue(name, out var picked) ? binder.NamespaceField(picked.Namespace, picked.Name) : null;
+
+        private List<MethodSymbol> PickedFunctions(string name) =>
+            scope.Picked.TryGetValue(name, out var picked) ? binder.NamespaceFunctions(picked.Namespace, picked.Name) : NoFunctions;
 
         /// <summary>Whether a name in an expression means a value (a local, a parameter, a field) rather than a type.</summary>
         private bool IsValueName(string name) =>
@@ -1469,7 +1474,7 @@ namespace Antril.Binding
                 return Failed("AN2037", $"`{type.Name}` has no field `{member.Name}`", member.NameSpan);
             }
             // `Geo.Scale`, `G.Max` (an alias of the namespace): a top-level field or constant of a namespace.
-            if (NamespaceOf(member.Target) is { } ns && binder.Modules.TryGetValue(ns, out var module) && module.Fields.TryGetValue(member.Name, out var moduleField))
+            if (NamespaceOf(member.Target) is { } ns && binder.NamespaceField(ns, member.Name) is { } moduleField)
                 return FieldAccess(null, moduleField, member.Span);
             return MemberOf(Expression(member.Target, null), member);
         }
@@ -1527,7 +1532,7 @@ namespace Antril.Binding
         {
             if (Split(expression, null, top: true) is not (_, { } target))
                 return null;
-            return ConditionalAccess(target, receiver => Expression(Split(expression, new BoundExpr(receiver, target.Span), top: true)!.Value.Plain, null), expression.Span);
+            return ConditionalAccess(target, receiver => Expression(Split(expression, new BoundExpr(receiver, target.Span), top: true)!.Value.Plain, expected), expression.Span);
         }
 
         /// <summary>
@@ -1846,7 +1851,7 @@ namespace Antril.Binding
                         if (StaticTarget(member.Target) is { } type)
                             return Named(type, member, null);
                         if (NamespaceOf(member.Target) is { } ns)
-                            return binder.Modules.TryGetValue(ns, out var module) && (module.Fields.ContainsKey(member.Name) || module.Methods.ContainsKey(member.Name));
+                            return binder.NamespaceModules(ns).Any(m => m.Fields.ContainsKey(member.Name) || m.Methods.ContainsKey(member.Name));
                         var receiver = Expression(member.Target, null);
                         if (IsError(receiver.Type))
                             return true; // already reported
@@ -1939,6 +1944,7 @@ namespace Antril.Binding
 
         private H.Expr Call(CallExpr call)
         {
+            var wanted = expectedResult;
             if (NameOf(call) is { } nameOf)
                 return nameOf;
             // A function value called: a local, a parameter, a field or property holding one, or any expression of a func type.
@@ -1996,7 +2002,7 @@ namespace Antril.Binding
                     return new H.CallExpr(Convert(new H.ThisExpr(owner.Type), iface, member.Target.Span), fallback.Method.Token, fallback.TypeArguments, fallback.Arguments, fallback.Result) { NonVirtual = true };
                 }
                 case MemberExpr { NullConditional: true } member:
-                    return ConditionalAccess(member.Target, receiver => MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments)), call.Span);
+                    return ConditionalAccess(member.Target, receiver => OnReceiver(receiver, member), call.Span);
                 case MemberExpr member:
                 {
                     if (member.Target is NameExpr { TypeArguments.Length: 0 } paramName && !IsValueName(paramName.Name) && GenericParamNamed(paramName.Name) is { } param)
@@ -2024,7 +2030,8 @@ namespace Antril.Binding
                     }
                     if (NamespaceOf(member.Target) is { } ns)
                     {
-                        if (!binder.Modules.TryGetValue(ns, out var module) || !module.Methods.TryGetValue(member.Name, out var functions))
+                        var functions = binder.NamespaceFunctions(ns, member.Name);
+                        if (functions.Count == 0)
                             return Failed("AN2051", $"namespace `{ns}` has no function `{member.Name}`", member.NameSpan);
                         if (ResolveCall(functions, call.Arguments, call.Span, $"`{member.Name}`", _ => [], TypeArguments(member.TypeArguments)) is not { } chosenFunction)
                             return new H.DefaultExpr(ErrorType);
@@ -2033,10 +2040,16 @@ namespace Antril.Binding
                         return new H.CallExpr(null, chosenFunction.Method.Token, chosenFunction.TypeArguments, chosenFunction.Arguments, chosenFunction.Result);
                     }
                     var receiver = Expression(member.Target, null);
-                    return MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments));
+                    return OnReceiver(receiver, member);
                 }
             }
             return Failed("AN2055", "this is not something to call with type arguments: only a function or a method takes them (`F<i32>(x)`)", call.Target.Span);
+
+            H.Expr OnReceiver(H.Expr receiver, MemberExpr member)
+            {
+                expectedResult = wanted; // Binding the receiver may itself have resolved a call.
+                return MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments));
+            }
         }
 
         /// <summary>A call of a function value: its arguments converted to the func type's parameters.</summary>
@@ -2142,8 +2155,10 @@ namespace Antril.Binding
         {
             NameExpr name => !IsValueName(name.Name) && (owner.FindMethods(name.Name).Count > 0 || ModuleFunctions(name.Name).Count > 0),
             MemberExpr member => StaticTarget(member.Target) is { } type ? type.FindMethods(member.Name).Count > 0 && type.FindField(member.Name) is null && type.FindProperty(member.Name) is null
-                : NamespaceOf(member.Target) is null && Expression(member.Target, null) is var receiver && binder.MemberSymbolOf(receiver.Type) is { } symbol
-                    && symbol.FindMethods(member.Name).Count > 0 && symbol.FindField(member.Name) is null && symbol.FindProperty(member.Name) is null,
+                : NamespaceOf(member.Target) is { } ns
+                    ? binder.NamespaceField(ns, member.Name) is null && binder.NamespaceFunctions(ns, member.Name).Count > 0
+                    : Expression(member.Target, null) is var receiver && binder.MemberSymbolOf(receiver.Type) is { } symbol
+                        && symbol.FindMethods(member.Name).Count > 0 && symbol.FindField(member.Name) is null && symbol.FindProperty(member.Name) is null,
             _ => false,
         };
 
@@ -2160,7 +2175,7 @@ namespace Antril.Binding
             {
                 NameExpr => owner.FindMethods(name).Concat(ModuleFunctions(name)),
                 MemberExpr member when StaticTarget(member.Target) is { } type => type.FindMethods(name),
-                MemberExpr member when NamespaceOf(member.Target) is { } ns && binder.Modules.TryGetValue(ns, out var module) && module.Methods.TryGetValue(name, out var functions) => functions,
+                MemberExpr member when NamespaceOf(member.Target) is { } ns => binder.NamespaceFunctions(ns, name),
                 _ => [],
             };
             var found = candidates.Where(m => m.IsStatic && m.GenericCount == 0
@@ -2341,17 +2356,14 @@ namespace Antril.Binding
             // name that does, the extension's is called (`type.GetMethod("F", typeof(str))` with an extension's variadic one).
             if (binder.ExtensionMethodNames.Contains(name) && ExtensionMethods(receiver.Type, name, isStatic: false).Count > 0)
             {
-                bool Takes(Func<H.Expr?> call)
+                bool Takes(Func<BodyBinder, H.Expr?> call)
                 {
-                    var (reporting, recording, wanted) = (bag, recorder, expectedResult);
-                    (bag, recorder) = (new DiagnosticBag(), null);
-                    bool taken = call() is { } made && !IsError(made.Type) && !bag.HasErrors;
-                    (bag, recorder, expectedResult) = (reporting, recording, wanted);
-                    return taken;
+                    var probe = Probe();
+                    return call(probe) is { } made && !IsError(made.Type) && !probe.bag.HasErrors;
                 }
-                if (!Takes(() => ResolveCall(candidates, arguments, span, $"`{name}`", m => binder.AncestorArguments(receiver.Type, m.Owner), typeArguments) is { } own
+                if (!Takes(b => b.ResolveCall(candidates, arguments, span, $"`{name}`", m => binder.AncestorArguments(receiver.Type, m.Owner), typeArguments) is { } own
                         ? new H.CallExpr(receiver, own.Method.Token, own.TypeArguments, own.Arguments, own.Result) : null)
-                    && (Takes(() => ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments))
+                    && (Takes(b => b.ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments))
                         // An extension's method that this code may not call (it is not `public:`): said, as it is what was meant.
                         || ExtensionMethods(receiver.Type, name, isStatic: false).All(e => !Reachable(e.Method))))
                     return ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments)!;
@@ -2425,57 +2437,84 @@ namespace Antril.Binding
         /// <summary>What the call being bound is expected to give (the type of the local it initializes…), for inference.</summary>
         private H.HirType? expectedResult;
 
-        /// <summary>
-        /// A call that gives a <c>variadic</c> parameter its elements one by one (<c>Sum(1, 2, 3)</c>, <c>Sum()</c>): the
-        /// candidates that take them so, and the arguments with those elements as one array (<c>Sum([1, 2, 3])</c>). Null
-        /// when the call is written as any other: for a candidate that is not variadic, or with the array itself.
-        /// </summary>
-        private (IReadOnlyList<MethodSymbol> Candidates, Expr[] Arguments)? Packed(IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, H.HirType[]? explicitArguments)
+        private bool speculative;
+
+        /// <summary>Bind a trial with the same context but its own declarations and diagnostics.</summary>
+        private BodyBinder Probe()
         {
-            // Every call comes through here: nothing is allocated for the ones (nearly all) with no variadic candidate.
-            for (int c = 0; c < candidates.Count; c++)
-            {
-                if (candidates[c].IsVariadic)
-                    return PackedFor(candidates, arguments, span, explicitArguments);
-            }
-            return null;
+            var probe = (BodyBinder)MemberwiseClone();
+            probe.speculative = true;
+            probe.bag = new DiagnosticBag();
+            probe.recorder = null;
+            probe.locals = [.. locals];
+            probe.scopes = [.. scopes.Select(level => new Dictionary<string, int>(level, level.Comparer))];
+            probe.containers = [.. containers];
+            probe.breakables = [.. breakables];
+            probe.localSpans = new(localSpans);
+            probe.localConstants = new(localConstants);
+            probe.contextual = new(contextual, contextual.Comparer);
+            return probe;
         }
 
-        private (IReadOnlyList<MethodSymbol> Candidates, Expr[] Arguments)? PackedFor(IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, H.HirType[]? explicitArguments)
+        /// <summary>Choose the ordinary form when applicable, otherwise the longest applicable variadic prefix.</summary>
+        private (IReadOnlyList<MethodSymbol> Candidates, Expr[] Arguments)? Packed(
+            IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, string what,
+            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments, H.HirType? expected)
         {
-            bool Fits(MethodSymbol c) => explicitArguments is null || explicitArguments.Length == c.GenericCount;
-            // An overload without a variadic parameter that takes this many arguments is the one meant.
-            if (candidates.Any(c => !c.IsVariadic && c.Parameters.Length == arguments.Length && Fits(c)))
+            if (!candidates.Any(c => c.IsVariadic))
                 return null;
-            // The variadic candidates with the most parameters of their own that the arguments cover.
-            int own = -1;
-            foreach (var candidate in candidates)
+
+            bool Fits(MethodSymbol c) => (explicitArguments is null || explicitArguments.Length == c.GenericCount);
+            bool Takes(MethodSymbol candidate, Expr[] written)
             {
-                if (candidate.IsVariadic && Fits(candidate) && candidate.Parameters.Length - 1 <= arguments.Length)
-                    own = Math.Max(own, candidate.Parameters.Length - 1);
+                if (!Reachable(candidate))
+                    return false;
+                var probe = Probe();
+                probe.expectedResult = expected;
+                return probe.ResolveCall([candidate], written, span, what, declaring, explicitArguments, allowPacking: false) is not null
+                    && !probe.bag.HasErrors;
             }
-            if (own < 0)
-                return null;
-            var variadics = candidates.Where(c => c.IsVariadic && Fits(c) && c.Parameters.Length - 1 == own).ToList();
-            if (arguments.Length == own + 1 && IsWholeArray(arguments[own], variadics))
-                return null;
-            var elements = arguments[own..];
-            var all = elements.Length > 0 ? TextSpan.FromBounds(elements[0].Span.Start, elements[^1].Span.End) : new TextSpan(span.End, 0);
-            return (variadics, [.. arguments[..own], new ArrayLiteralExpr(elements, all)]);
+
+            var ordinary = candidates.Where(c => Fits(c) && c.Parameters.Length == arguments.Length).ToList();
+            var fixedArity = ordinary.Where(c => !c.IsVariadic).ToList();
+            if (fixedArity.Any(c => Takes(c, arguments)))
+                return (fixedArity, arguments);
+
+            var wholeArrays = ordinary.Where(c => c.IsVariadic).ToList();
+            bool wholeArray = wholeArrays.Count > 0 && IsWholeArray(arguments[^1], wholeArrays);
+            if (wholeArray && wholeArrays.Any(c => Takes(c, arguments)))
+                return (wholeArrays, arguments);
+
+            (IReadOnlyList<MethodSymbol>, Expr[])? fallback = null;
+            foreach (var group in candidates.Where(c => c.IsVariadic && Fits(c) && c.Parameters.Length - 1 <= arguments.Length)
+                         .GroupBy(c => c.Parameters.Length - 1).OrderByDescending(g => g.Key))
+            {
+                int own = group.Key;
+                if (wholeArray && own == arguments.Length - 1)
+                    continue;
+                var elements = arguments[own..];
+                var all = elements.Length > 0 ? TextSpan.FromBounds(elements[0].Span.Start, elements[^1].Span.End) : new TextSpan(span.End, 0);
+                Expr[] packed = [.. arguments[..own], new ArrayLiteralExpr(elements, all)];
+                var variadics = group.ToList();
+                if (candidates.Count == 1)
+                    return (variadics, packed);
+                var applicable = variadics.Where(c => Takes(c, packed)).ToList();
+                if (applicable.Count > 0)
+                    return (applicable, packed);
+                fallback ??= (variadics, packed);
+            }
+            // Keep the original call when it was written with an array or could not match by arity.
+            return wholeArray || fixedArity.Count > 0 ? null : fallback;
         }
 
-        /// <summary>Whether the one argument given to a variadic parameter is its array (<c>Sum(numbers)</c>, <c>Sum([1, 2])</c>), not an element.</summary>
+        /// <summary>Whether the one argument given to a variadic parameter is its array, rather than an element.</summary>
         private bool IsWholeArray(Expr argument, List<MethodSymbol> variadics)
         {
-            if (argument is ArrayLiteralExpr or NewArrayExpr || argument is NullLiteral)
+            if (argument is ArrayLiteralExpr or NewArrayExpr or NullLiteral)
                 return true;
             if (argument is LambdaExpr)
                 return false;
-            // Its type says: bound aside (nothing reported or recorded), as the call binds it again.
-            var (reporting, recording) = (bag, recorder);
-            (bag, recorder) = (new DiagnosticBag(), null);
-            var type = Expression(argument, null).Type;
-            (bag, recorder) = (reporting, recording);
+            var type = Probe().Expression(argument, null).Type;
             var inner = type is H.NullableType nullable ? nullable.Inner : type;
             return IsError(type) || inner is H.ArrayType || inner is H.GenericParamType && variadics.All(v => v.Parameters[^1] is H.ArrayType { Element: H.GenericParamType { Owner: H.GenericOwner.Method } });
         }
@@ -2496,12 +2535,12 @@ namespace Antril.Binding
         }
 
         private Chosen? ResolveCall(IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, string what,
-            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments = null)
+            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments = null, bool allowPacking = true)
         {
             var expected = expectedResult is { } e && !IsError(e) ? e : null;
             expectedResult = null; // the arguments' own calls do not inherit it
             recorder?.Add(new RecordedCall(source, span, [.. candidates.Select(c => (c, declaring(c)))]));
-            if (Packed(candidates, arguments, span, explicitArguments) is var (variadics, packed))
+            if (allowPacking && Packed(candidates, arguments, span, what, declaring, explicitArguments, expected) is var (variadics, packed))
                 (candidates, arguments) = (variadics, packed);
             var applicable = new List<MethodSymbol>(candidates.Count);
             foreach (var candidate in candidates)
@@ -2553,7 +2592,7 @@ namespace Antril.Binding
                         hint = null;
                 // An array literal where only some candidates take an array (`GetMethod(name, [])` beside
                 // `GetMethod(name, flags)`): typed by those, when they agree.
-                if (hint is null && arguments[a] is ArrayLiteralExpr)
+                if (hint is null && arguments[a] is ArrayLiteralExpr { Elements.Length: > 0 })
                     hint = ArrayParameter(parameterTypes, a);
                 if (hint is not null && HasMethodParameter(hint))
                     hint = null;
@@ -2570,17 +2609,6 @@ namespace Antril.Binding
                     continue;
                 }
                 bound[a] = Expression(arguments[a], hint);
-            }
-            foreach (int a in empties ?? [])
-            {
-                var partial = new H.HirType?[applicable[0].GenericCount];
-                for (int other = 0; other < bound.Length; other++)
-                {
-                    if (bound[other] is { } known)
-                        Infer(parameterTypes[0][other], known.Type, partial);
-                }
-                var typed = parameterTypes[0][a].Substitute([], [.. partial.Select((x, i) => x ?? new H.GenericParamType(H.GenericOwner.Method, i))]);
-                bound[a] = Expression(arguments[a], HasMethodParameter(typed) ? null : typed);
             }
             // Lambdas whose parameter types are not known yet: typed by the first candidate whose parameter there is a func
             // type of the lambda's arity, once what the other arguments say of its type parameters is in (`Select(x => …)`).
@@ -2624,7 +2652,8 @@ namespace Antril.Binding
                 }
                 var inferred = new H.HirType?[candidate.GenericCount];
                 for (int a = 0; a < bound.Length; a++)
-                    Infer(parameterTypes[c][a], bound[a].Type, inferred);
+                    if (bound[a] is { } known)
+                        Infer(parameterTypes[c][a], known.Type, inferred);
                 if (inferred.Any(i => i is null) && expected is not null)
                     Infer(candidate.Result.Substitute(declared[c], null), expected, inferred); // `Bag b = MakeIt(3)`: T from what is expected
                 if (inferred.Any(i => i is null))
@@ -2635,6 +2664,36 @@ namespace Antril.Binding
                 methodArguments[c] = [.. inferred.Select(i => i!)];
                 parameterTypes[c] = [.. parameterTypes[c].Select(p => p.Substitute([], methodArguments[c]))];
             }
+            // The empty literal takes its type from each candidate after argument and result inference.
+            // Keep the trial expressions separate so one candidate cannot supply an array type to its competitors.
+            H.Expr?[][]? emptyTrials = null;
+            if (empties is not null)
+            {
+                emptyTrials = new H.Expr?[applicable.Count][];
+                for (int c = 0; c < applicable.Count; c++)
+                {
+                    emptyTrials[c] = new H.Expr?[bound.Length];
+                    if (methodArguments[c] is null)
+                        continue;
+                    foreach (int a in empties)
+                    {
+                        if (parameterTypes[c][a] is not (H.ArrayType or H.NullableType { Inner: H.ArrayType }))
+                            continue;
+                        var probe = Probe();
+                        var trial = probe.Expression(arguments[a], parameterTypes[c][a]);
+                        if (!probe.bag.HasErrors && !IsError(trial.Type))
+                            emptyTrials[c][a] = trial;
+                    }
+                }
+                foreach (int a in empties)
+                {
+                    if (emptyTrials.All(trials => trials[a] is null))
+                    {
+                        Expression(arguments[a], null); // AN2024: no candidate supplied an element type.
+                        return null;
+                    }
+                }
+            }
             int best = -1;
             int bestCost = int.MaxValue;
             bool tie = false;
@@ -2644,7 +2703,10 @@ namespace Antril.Binding
                     continue;
                 int total = 0;
                 for (int a = 0; a < bound.Length && total != int.MaxValue; a++)
-                    total = Cost(bound[a], parameterTypes[c][a]) is { } cost ? total + cost : int.MaxValue;
+                {
+                    var value = bound[a] ?? emptyTrials?[c][a];
+                    total = value is not null && Cost(value, parameterTypes[c][a]) is { } cost ? total + cost : int.MaxValue;
+                }
                 if (total < bestCost)
                 {
                     best = c;
@@ -2667,21 +2729,22 @@ namespace Antril.Binding
                 }
             }
             // An argument that is already an error says why: no second error about the call.
-            if ((best < 0 || bestCost == int.MaxValue || tie) && bound.Any(b => IsError(b.Type)))
+            if ((best < 0 || bestCost == int.MaxValue || tie) && bound.Any(b => b is not null && IsError(b.Type)))
                 return null;
             if (best < 0 || bestCost == int.MaxValue)
             {
                 if (applicable.Count == 1 && methodArguments[0] is not null)
                 {
+                    BindEmpties(0);
                     // Report each argument that does not fit.
                     var only = applicable[0];
                     return new Chosen(only, [.. bound.Select((b, a) => Convert(b, parameterTypes[0][a], arguments[a].Span))],
                         [.. declared[0], .. methodArguments[0]], only.Result.Substitute(declared[0], methodArguments[0]));
                 }
                 if (applicable.Count == 1)
-                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
+                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
-                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => Show(b.Type)))})", span);
+                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})", span);
                 return null;
             }
             if (tie)
@@ -2689,12 +2752,20 @@ namespace Antril.Binding
                 Error("AN2058", $"the call to {what} is ambiguous: say the argument types (with casts)", span);
                 return null;
             }
+            BindEmpties(best);
             var chosen = applicable[best];
             CheckConstraints(chosen.Definition.Generics, methodArguments[best], declared[best], methodArguments[best], span);
             var converted = new H.Expr[bound.Length];
             for (int a = 0; a < bound.Length; a++)
                 converted[a] = Convert(bound[a], parameterTypes[best][a], arguments[a].Span);
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
+
+            void BindEmpties(int candidate)
+            {
+                if (empties is not null)
+                    foreach (int a in empties)
+                        bound[a] = Expression(arguments[a], parameterTypes[candidate][a]);
+            }
         }
 
         private static bool HasMethodParameter(H.HirType type) => type switch

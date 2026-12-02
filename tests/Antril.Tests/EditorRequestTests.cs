@@ -70,6 +70,19 @@ public sealed class EditorRequestTests : CheckedTest
         Offers("a type taken by name from an import", "import Array from System;\nF() { Array.$$ }\n", "Sort");
     }
 
+    [Fact]
+    public void Unbound_constructed_receiver_uses_the_declared_arity_and_type_arguments()
+    {
+        var (analysis, offset) = Open("""
+            class Box { public: static i32 Other; }
+            class Box<T> { public: static T Item; }
+            class Unfinished { Box<i32>.$$ }
+            """);
+        var items = workspace.Value.Service.Complete(analysis, offset).Items;
+        Check("the constructed Box has an i32 Item", items.Any(i => i.Label == "Item" && i.Detail?.Contains("i32") == true), string.Join(", ", items.Select(i => i.Detail)));
+        Check("members of the nongeneric Box are absent", items.All(i => i.Label != "Other"));
+    }
+
     /// <summary>Where the code around does not parse yet, the names before the dot are read as text.</summary>
     [Fact]
     public void Completion_after_a_name_chain_that_did_not_bind()

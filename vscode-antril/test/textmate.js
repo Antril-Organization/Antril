@@ -93,7 +93,7 @@ function tokenize(grammar, text) {
                 for (let at = to; at < line.length; at++)
                     scopes[at].push(...(best.rule.name ? [best.rule.name] : []));
             }
-            position = to > position ? to : position + 1;
+            position = best.end || to > position ? to : position + 1;
             if (best.end && best.end.rule.name)
                 for (let at = to; at < line.length; at++)
                     scopes[at].splice(scopes[at].lastIndexOf(best.end.rule.name), 1);

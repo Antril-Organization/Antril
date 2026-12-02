@@ -16,6 +16,38 @@ public sealed class BodyBindingTests : CheckedTest
 
     /// <summary>A mistake inside a construct: its diagnostic, and no other one.</summary>
     [Fact]
+    public void Calls_keep_inference_and_declarations_local_to_the_chosen_overload() => Prints("applicable calls", """
+        class Node
+        {
+            public:
+                Self() : Node => this;
+                Make<T>() : T? => null;
+                Test(bool value) : bool => value;
+        }
+        ext(Node n) { public: Test(i32 value) : bool => false; }
+        Shift(Node? n) : i32? => n?.Self().Make();
+        Pack(str tag) : i32 => 10;
+        Pack(str tag, variadic str[] args) : i32 => 20;
+        Pack(variadic i32[] args) : i32 => args.Length;
+        Pick(i32 value, bool flags) : i32 => -1;
+        Pick<T>(T value, T[] items) : i32 => items.Length;
+        Make<T>(variadic T[] args) : T? => null;
+        Main() : i32
+        {
+            Node n = new Node();
+            any x = (any)1;
+            Console.WriteLine(n.Test(x is i32 found));
+            Console.WriteLine(Pack("x"));
+            Console.WriteLine(Pack(1));
+            Console.WriteLine(Pack(1, 2));
+            Console.WriteLine(Pick("x", []));
+            i32? result = Make();
+            Console.WriteLine(result ?? (Shift(n) ?? 42));
+            return 0;
+        }
+        """, "true\n10\n1\n2\n0\n42\n");
+
+    [Fact]
     public void A_mistake_inside_a_construct_is_reported_once()
     {
         (string Source, string Code, string Says, string What)[] cases =

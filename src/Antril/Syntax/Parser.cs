@@ -92,6 +92,21 @@ namespace Antril.Syntax
             return new Parser(source, tokens, diagnostics, table ?? OperatorTable.Empty).ParseUnit();
         }
 
+        internal static TypeSyntax? ParseTypeFragment(SourceText source)
+        {
+            var diagnostics = new DiagnosticBag();
+            var parser = new Parser(source, Lexer.Tokenize(source, diagnostics), diagnostics, OperatorTable.Empty);
+            try
+            {
+                var type = parser.ParseType();
+                return !diagnostics.HasErrors && parser.At(TokenKind.EndOfFile) ? type : null;
+            }
+            catch (TooDeepException)
+            {
+                return null;
+            }
+        }
+
         /// <summary>
         /// Parses a program's files with the operators its references declare; when the files declare new symbols, they
         /// are parsed again knowing them (their bodies may use them). Each file's diagnostics go to its bag; the operator
@@ -1258,14 +1273,19 @@ namespace Antril.Syntax
                     if (quoted)
                         Next();
                     // `variadic i32[] rest`: the last parameter takes any number of arguments (a type follows the word).
-                    bool variadic = !quoted && AtWord("variadic") && Peek(1).Kind is not (TokenKind.Comma or TokenKind.CloseParen) && Peek(2).Kind is not (TokenKind.Comma or TokenKind.CloseParen);
-                    if (variadic)
-                        Next();
-                    var type = ParseType();
+                    TypeSyntax? variadicType = !quoted && AtWord("variadic") && (StartsType(Peek(1)) || Peek(1).Kind == TokenKind.OpenParen)
+                        ? Try(() =>
+                        {
+                            Next();
+                            var candidate = ParseType();
+                            return At(TokenKind.Identifier) && Peek(1).Kind is TokenKind.Comma or TokenKind.CloseParen ? candidate : null;
+                        })
+                        : null;
+                    var type = variadicType ?? ParseType();
                     if (quoted)
                         type = new NamedTypeSyntax(new QualifiedName(["System", "Runtime", "Quoting", "Quoted"], type.Span), [type], type.Span);
                     string name = ExpectIdentifier("a parameter name");
-                    parameters.Add(new ParameterSyntax(type, name, From(start)) { Attributes = attributes, Variadic = variadic });
+                    parameters.Add(new ParameterSyntax(type, name, From(start)) { Attributes = attributes, Variadic = variadicType is not null });
                 }
                 while (Accept(TokenKind.Comma));
             }
@@ -2113,7 +2133,11 @@ namespace Antril.Syntax
                 Next();
                 var type = ParseType();
                 Expect(TokenKind.CloseParen, "')'");
-                return primitive || type is PointerTypeSyntax || StartsOperand(Current.Kind) && !At(TokenKind.OpenBracket) ? type : null;
+                int operand = 0;
+                while (Peek(operand).Kind == TokenKind.Bang)
+                    operand++;
+                bool starts = StartsOperand(Peek(operand).Kind) && (operand > 0 || !At(TokenKind.OpenBracket));
+                return primitive || type is PointerTypeSyntax || starts ? type : null;
             });
         }
 

@@ -26,6 +26,27 @@ public sealed class DeclarationBindingTests : CheckedTest
     }
 
     [Fact]
+    public void Shared_namespace_keeps_reference_members_visible()
+    {
+        var library = AntrilCompiler.Compile("into namespace Shared { public const i32 Limit = 41; public Twice(i32 x) : i32 => x * 2; }");
+        Check("the reference compiles", library.Success, string.Join("; ", library.Diagnostics));
+        if (!library.Success)
+            return;
+        var result = AntrilCompiler.Compile([new SourceText("""
+            import Limit from Shared as Max;
+            import Twice from Shared as Double;
+            into namespace Shared
+            {
+                Twice(bool flag) : i32 => flag ? 1 : 0;
+                Own() : i32 => Twice(Limit) + Twice(true);
+            }
+            const i32 Both = Max + Shared.Limit;
+            F() : i32 => Shared.Twice(Double(Both));
+            """, "use.ant")], [library.Assembly!], "Consumer");
+        Check("picked imports, qualified constants and both forms of call bind", result.Success, string.Join("; ", result.Diagnostics));
+    }
+
+    [Fact]
     public void Operator_constraints_met_by_primitives() => Prints("primitives' operators", """
         Not<T : op !(T) : T>(T x) : T => !x;
         Flip<T : op ~(T) : T>(T x) : T => ~x;

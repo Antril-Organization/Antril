@@ -30,6 +30,23 @@ namespace Antril.Binding
         /// </summary>
         internal readonly Dictionary<string, List<TypeSymbol>> ReferenceModules = new(StringComparer.Ordinal);
 
+        internal IEnumerable<TypeSymbol> NamespaceModules(string ns)
+        {
+            var primary = Modules.GetValueOrDefault(ns);
+            if (primary is not null)
+                yield return primary;
+            if (ReferenceModules.TryGetValue(ns, out var libraries))
+                foreach (var library in libraries)
+                    if (library != primary)
+                        yield return library;
+        }
+
+        internal FieldSymbol? NamespaceField(string ns, string name) =>
+            NamespaceModules(ns).Select(m => m.Fields.GetValueOrDefault(name)).FirstOrDefault(f => f is not null);
+
+        internal List<MethodSymbol> NamespaceFunctions(string ns, string name) =>
+            [.. NamespaceModules(ns).SelectMany(m => m.Methods.GetValueOrDefault(name) ?? [])];
+
         private volatile HashSet<string>? extensionMethodNames;
 
         /// <summary>
@@ -241,7 +258,7 @@ namespace Antril.Binding
                 {
                     string full = $"{ns}.{name.Name}";
                     bool exists = Namespaces.Contains(full) || Types.Keys.Any(k => k == full || k.StartsWith(full + "`", StringComparison.Ordinal))
-                        || Modules.TryGetValue(ns, out var module) && (module.Methods.ContainsKey(name.Name) || module.Fields.ContainsKey(name.Name));
+                        || NamespaceModules(ns).Any(m => m.Methods.ContainsKey(name.Name) || m.Fields.ContainsKey(name.Name));
                     if (!exists)
                         Error("AN1084", $"`{ns}` has no `{name.Name}` to import (a type, a function, a constant or field, or a namespace)", unit.Source, name.Span);
                     else if (!seen.TryAdd(name.Visible, full))
@@ -1209,7 +1226,7 @@ namespace Antril.Binding
         }
 
         /// <summary>The HIR type a type syntax names (null after an error).</summary>
-        internal H.HirType? ResolveType(TypeSyntax syntax, DeclarationScope scope, DiagnosticBag bag)
+        internal H.HirType? ResolveType(TypeSyntax syntax, DeclarationScope scope, DiagnosticBag bag, bool record = true)
         {
             switch (syntax)
             {
@@ -1230,7 +1247,8 @@ namespace Antril.Binding
                 {
                     if (named.Name.Parts is [var single] && named.Arguments.Length == 0 && scope.TypeParameter(single) is { } parameter)
                     {
-                        Recorder?.Add(new RecordedSpan(scope.Source, named.Name.Span, RecordedKind.Type) { Type = parameter });
+                        if (record)
+                            Recorder?.Add(new RecordedSpan(scope.Source, named.Name.Span, RecordedKind.Type) { Type = parameter });
                         return parameter;
                     }
                     TypeSymbol? type;
@@ -1253,7 +1271,7 @@ namespace Antril.Binding
                     {
                         type = found;
                     }
-                    if (named.Name.Span.Length > 0) // a tuple's `(…)` names its ValueTuple without writing it
+                    if (record && named.Name.Span.Length > 0) // a tuple's `(…)` names its ValueTuple without writing it
                         Recorder?.Add(new RecordedSpan(scope.Source, named.Name.Span, RecordedKind.Type) { Token = type.Token, Type = type.Type });
                     CheckTypeAccess(type, scope, named.Name.Span, bag);
                     if (named.Name.Parts is ["str"] && named.Arguments.Length == 0)
@@ -1263,7 +1281,7 @@ namespace Antril.Binding
                     var arguments = new H.HirType[named.Arguments.Length];
                     for (int a = 0; a < arguments.Length; a++)
                     {
-                        if (ResolveType(named.Arguments[a], scope, bag) is not { } argument)
+                        if (ResolveType(named.Arguments[a], scope, bag, record) is not { } argument)
                             return null;
                         if (argument == H.HirType.Void)
                         {
@@ -1289,7 +1307,7 @@ namespace Antril.Binding
                 }
                 case FixedArrayTypeSyntax fixedArray:
                 {
-                    if (ResolveType(fixedArray.Element, scope, bag) is not { } element)
+                    if (ResolveType(fixedArray.Element, scope, bag, record) is not { } element)
                         return null;
                     // The length: a number, `sizeof(T)` or `N * sizeof(T)` (then known once T is).
                     (long count, TypeSyntax? sizeOf) = fixedArray.Length switch
@@ -1306,7 +1324,7 @@ namespace Antril.Binding
                         return null;
                     }
                     H.HirType? sizeOfType = null;
-                    if (sizeOf is not null && (sizeOfType = ResolveType(sizeOf, scope, bag)) is null)
+                    if (sizeOf is not null && (sizeOfType = ResolveType(sizeOf, scope, bag, record)) is null)
                         return null;
                     return new H.InlineArrayType(element, (int)count, sizeOfType);
                 }
@@ -1317,11 +1335,11 @@ namespace Antril.Binding
                         bag.Error("AN1015", "an array has at most 8 dimensions", scope.Source, array.Span);
                         return null;
                     }
-                    return ResolveType(array.Element, scope, bag) is { } element ? new H.ArrayType(element, array.Rank) : null;
+                    return ResolveType(array.Element, scope, bag, record) is { } element ? new H.ArrayType(element, array.Rank) : null;
                 }
                 case NullableTypeSyntax nullable:
                 {
-                    if (ResolveType(nullable.Inner, scope, bag) is not { } inner)
+                    if (ResolveType(nullable.Inner, scope, bag, record) is not { } inner)
                         return null;
                     if (inner == H.HirType.Void || inner is H.NullableType)
                     {
@@ -1333,17 +1351,17 @@ namespace Antril.Binding
                 case PointerTypeSyntax pointer:
                     if (Options.DeniesUnsafe(scope.Source.Path))
                         bag.Error("AN1104", "a pointer type: " + AntrilOptions.UnsafeDenied, scope.Source, syntax.Span);
-                    return ResolveType(pointer.Target, scope, bag) is { } target ? new H.PointerType(target) : null;
+                    return ResolveType(pointer.Target, scope, bag, record) is { } target ? new H.PointerType(target) : null;
                 case FuncTypeSyntax func:
                 {
                     var parameters = new H.HirType[func.Parameters.Length];
                     for (int p = 0; p < parameters.Length; p++)
                     {
-                        if (ResolveType(func.Parameters[p], scope, bag) is not { } parameter)
+                        if (ResolveType(func.Parameters[p], scope, bag, record) is not { } parameter)
                             return null;
                         parameters[p] = parameter;
                     }
-                    var result = func.Result is { } r ? ResolveType(r, scope, bag) : H.HirType.Void;
+                    var result = func.Result is { } r ? ResolveType(r, scope, bag, record) : H.HirType.Void;
                     if (result is not null && func.Native)
                     {
                         if (parameters.Append(result).FirstOrDefault(t => t != H.HirType.Void && !CrossesToC(t, strings: false)) is { } wrong)
@@ -1359,7 +1377,7 @@ namespace Antril.Binding
                     if (!Options.Borrows)
                         bag.Error("AN1092", $"`{(reference.Mutable ? "&mut" : "&")}` borrows, and this project's borrow checker is off (BUILD `borrowcheck: off`): pass the value itself, or turn it on (`borrowcheck: enforce`)",
                             scope.Source, syntax.Span);
-                    return ResolveType(reference.Target, scope, bag) is { } referenced ? new H.ReferenceType(referenced, reference.Mutable) : null;
+                    return ResolveType(reference.Target, scope, bag, record) is { } referenced ? new H.ReferenceType(referenced, reference.Mutable) : null;
             }
             bag.Error("AN1017", "unsupported type", scope.Source, syntax.Span);
             return null;
@@ -3111,6 +3129,8 @@ namespace Antril.Binding
         internal FieldSymbol? ConstantField(Expr expression, DeclarationScope scope, TypeSymbol? within)
         {
             static FieldSymbol? Constant(FieldSymbol? field) => field is { IsConstant: true } or { IsConst: true } ? field : null;
+            FieldSymbol? NamespaceConstant(string ns, string name) =>
+                NamespaceModules(ns).Select(m => Constant(m.Fields.GetValueOrDefault(name))).FirstOrDefault(f => f is not null);
             switch (expression)
             {
                 case NameExpr { TypeArguments.Length: 0 } name:
@@ -3121,12 +3141,12 @@ namespace Antril.Binding
                         if ((Types.GetValueOrDefault(enclosing) ?? Types.GetValueOrDefault(enclosing + "`0")) is { } outer && Constant(outer.FindField(name.Name)) is { } nested)
                             return nested;
                     foreach (var ns in scope.Enclosing())
-                        if (Modules.TryGetValue(ns, out var module) && Constant(module.Fields.GetValueOrDefault(name.Name)) is { } local)
+                        if (NamespaceConstant(ns, name.Name) is { } local)
                             return local;
-                    if (scope.Picked.TryGetValue(name.Name, out var picked) && Modules.TryGetValue(picked.Namespace, out var from) && Constant(from.Fields.GetValueOrDefault(picked.Name)) is { } taken)
+                    if (scope.Picked.TryGetValue(name.Name, out var picked) && NamespaceConstant(picked.Namespace, picked.Name) is { } taken)
                         return taken;
                     foreach (var ns in scope.Imports)
-                        if (Modules.TryGetValue(ns, out var module) && Constant(module.Fields.GetValueOrDefault(name.Name)) is { } imported)
+                        if (NamespaceConstant(ns, name.Name) is { } imported)
                             return imported;
                     return null;
                 }
@@ -3139,8 +3159,8 @@ namespace Antril.Binding
                             DeclareEnum(type, enumeration);
                         return Constant(type.FindField(member.Name));
                     }
-                    if (NamespaceNamed(member.Target, scope) is { } ns && Modules.TryGetValue(ns, out var module))
-                        return Constant(module.Fields.GetValueOrDefault(member.Name));
+                    if (NamespaceNamed(member.Target, scope) is { } ns)
+                        return NamespaceConstant(ns, member.Name);
                     return null;
                 }
             }
@@ -3534,7 +3554,7 @@ namespace Antril.Binding
             bool number = to is H.PrimitiveType { Kind: var k } && (k.IsInteger() || k.IsFloat());
             return value switch
             {
-                H.FloatConstant or H.BoolConstant or H.StringConstant when SymbolOf(to) is { IsEnum: true } => true,
+                H.FloatConstant or H.BoolConstant when SymbolOf(to) is { IsEnum: true } => true,
                 H.BoolConstant => number,
                 H.IntegerConstant or H.FloatConstant or H.EnumConstant => to == H.HirType.Bool,
                 _ => false,

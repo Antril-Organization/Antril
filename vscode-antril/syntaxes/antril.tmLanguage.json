@@ -480,9 +480,9 @@
           "name": "punctuation.definition.interpolation.begin.antril punctuation.section.embedded.begin.antril"
         }
       },
-      "end": "\\}",
+      "end": "(\\})|$",
       "endCaptures": {
-        "0": {
+        "1": {
           "name": "punctuation.definition.interpolation.end.antril punctuation.section.embedded.end.antril"
         }
       },
@@ -531,14 +531,14 @@
       "patterns": [
         {
           "begin": "\\(",
-          "end": "\\)",
+          "end": "(\\))|$",
           "beginCaptures": {
             "0": {
               "name": "punctuation.parenthesis.begin.antril"
             }
           },
           "endCaptures": {
-            "0": {
+            "1": {
               "name": "punctuation.parenthesis.end.antril"
             }
           },
@@ -574,14 +574,14 @@
         },
         {
           "begin": "\\[",
-          "end": "\\]",
+          "end": "(\\])|$",
           "beginCaptures": {
             "0": {
               "name": "punctuation.squarebracket.begin.antril"
             }
           },
           "endCaptures": {
-            "0": {
+            "1": {
               "name": "punctuation.squarebracket.end.antril"
             }
           },
@@ -617,14 +617,14 @@
         },
         {
           "begin": "\\{",
-          "end": "\\}",
+          "end": "(\\})|$",
           "beginCaptures": {
             "0": {
               "name": "punctuation.curlybrace.begin.antril"
             }
           },
           "endCaptures": {
-            "0": {
+            "1": {
               "name": "punctuation.curlybrace.end.antril"
             }
           },

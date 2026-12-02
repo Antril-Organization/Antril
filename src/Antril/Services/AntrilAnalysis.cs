@@ -402,7 +402,8 @@ namespace Antril.Services
             // Not bound (the code around does not parse yet): read the name chain before the dot.
             var chain = new List<string>();
             int end = dot;
-            // `Box<i32>.`: the type's name is before its arguments (its static members do not depend on them).
+            // A constructed receiver needs both the declaration's arity and its substituted type arguments.
+            bool constructed = false;
             if (end > 0 && text[end - 1] == '>')
             {
                 int depth = 0, open = end - 1;
@@ -418,6 +419,7 @@ namespace Antril.Services
                 }
                 if (open <= 0)
                     return null;
+                constructed = true;
                 end = open;
             }
             while (true)
@@ -433,6 +435,10 @@ namespace Antril.Services
                     end = begin - 1;
                     continue;
                 }
+                if (constructed)
+                    return Parser.ParseTypeFragment(new SourceText(text[begin..dot], source.Path)) is NamedTypeSyntax named
+                        && CompletionType(named, offset) is { } receiver
+                        ? new CompletionContext.Members(receiver, Static: true) : null;
                 break;
             }
             return Chain(chain, offset, out extra);
@@ -547,7 +553,50 @@ namespace Antril.Services
             return isStatic ? new CompletionContext.Members(current, true) : ValueMembers(current, out extra);
         }
 
-        private CatalogType? TypeNamed(string name, int offset)
+        private H.HirType? CompletionType(TypeSyntax syntax, int offset)
+        {
+            switch (syntax)
+            {
+                case PrimitiveTypeSyntax p when Binder.PrimitiveNamed(p.Keyword.ToString().ToLowerInvariant()) is { } primitive:
+                    return H.HirType.Of(primitive);
+                case ArrayTypeSyntax a when CompletionType(a.Element, offset) is { } element:
+                    return new H.ArrayType(element, a.Rank);
+                case NullableTypeSyntax n when CompletionType(n.Inner, offset) is { } inner:
+                    return new H.NullableType(inner);
+                case PointerTypeSyntax p when CompletionType(p.Target, offset) is { } target:
+                    return new H.PointerType(target);
+                case NamedTypeSyntax n:
+                {
+                    var parts = n.Name.Parts;
+                    if (parts is ["str"] && n.Arguments.Length == 0 && TypeNamed("str", offset) is { } str)
+                        return str.Arity == 1 ? new H.NamedType(H.TypeToken.Def(str.Id), [H.HirType.U8]) : str.SelfType;
+                    if (parts.Length == 1 && n.Arguments.Length == 0 && BodyAt(offset)?.Method.Scope.TypeParameter(parts[0]) is { } parameter)
+                        return parameter;
+                    int arity = n.Arguments.Length;
+                    string written = n.Name.ToString();
+                    string full = ImportedName(parts[0]) is { } imported
+                        ? string.Join(".", new[] { imported }.Concat(parts.Skip(1))) : written;
+                    CatalogType? type = parts.Length == 1 && full == written
+                        ? TypeNamed(written, offset, arity)
+                        : VisibleNamespaces(offset).Prepend("").Select(ns => Catalog.Find((ns.Length == 0 ? full : $"{ns}.{full}") + $"`{arity}"))
+                            .FirstOrDefault(t => t is not null);
+                    if (type is null || type.Arity != arity)
+                        return null;
+                    var arguments = new H.HirType[arity];
+                    for (int i = 0; i < arity; i++)
+                    {
+                        if (CompletionType(n.Arguments[i], offset) is not { } argument)
+                            return null;
+                        arguments[i] = argument;
+                    }
+                    return new H.NamedType(H.TypeToken.Def(type.Id), arguments);
+                }
+                default:
+                    return null;
+            }
+        }
+
+        private CatalogType? TypeNamed(string name, int offset, int? arity = null)
         {
             switch (name)
             {
@@ -560,11 +609,11 @@ namespace Antril.Services
             if (Binder.PrimitiveNamed(name) is { } primitive && Catalog.TypeOf(H.HirType.Of(primitive)) is { } provider)
                 return provider;
             foreach (var ns in VisibleNamespaces(offset))
-                if (Catalog.TypesIn(ns).FirstOrDefault(t => t.Name == name) is { } type)
+                if (Catalog.TypesIn(ns).FirstOrDefault(t => t.Name == name && (arity is null || t.Arity == arity)) is { } type)
                     return type;
-            if (ImportedName(name) is { } imported && Catalog.Find(imported) is { } named)
+            if (ImportedName(name) is { } imported && Catalog.Find(arity is { } count ? $"{imported}`{count}" : imported) is { } named)
                 return named;
-            if (Catalog.TypesIn("").FirstOrDefault(t => t.Name == name) is { } global)
+            if (Catalog.TypesIn("").FirstOrDefault(t => t.Name == name && (arity is null || t.Arity == arity)) is { } global)
                 return global;
             return null;
         }

@@ -30,6 +30,25 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
     }
 
     [Fact]
+    public void Contextual_variadic_and_parenthesized_null_assertions_parse_without_eating_operands()
+    {
+        var result = ProgramRun.Compile("""
+            into namespace Types
+            {
+                public class variadic { public: class Inner { } }
+                Plain(variadic x) { }
+                Array(variadic[] x) { }
+                Qualified(variadic.Inner x) { }
+                Packed(variadic i32[] x) { }
+            }
+            Unwrap(i32? x) : i32 => (x)!;
+            Invert(bool x) : any => (any)!x;
+            """);
+        Check("named variadic types, a variadic parameter, postfix ! and cast-of-prefix ! compile",
+            result.Success, ProgramRun.Said(result));
+    }
+
+    [Fact]
     public void Seldom_written_operators_and_literals() => Prints("compound assignments, patterns, literals", """
         Main() : i32
         {
