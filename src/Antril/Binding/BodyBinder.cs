@@ -2490,13 +2490,11 @@ namespace Antril.Binding
                          .GroupBy(c => c.Parameters.Length - 1).OrderByDescending(g => g.Key))
             {
                 int own = group.Key;
-                if (wholeArray && own == arguments.Length - 1)
-                    continue;
                 var elements = arguments[own..];
                 var all = elements.Length > 0 ? TextSpan.FromBounds(elements[0].Span.Start, elements[^1].Span.End) : new TextSpan(span.End, 0);
                 Expr[] packed = [.. arguments[..own], new ArrayLiteralExpr(elements, all)];
                 var variadics = group.ToList();
-                if (candidates.Count == 1)
+                if (candidates.Count == 1 && !wholeArray)
                     return (variadics, packed);
                 var applicable = variadics.Where(c => Takes(c, packed)).ToList();
                 if (applicable.Count > 0)

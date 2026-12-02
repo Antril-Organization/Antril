@@ -48,6 +48,40 @@ public sealed class BodyBindingTests : CheckedTest
         """, "true\n10\n1\n2\n0\n42\n");
 
     [Fact]
+    public void Variadic_calls_expand_an_array_or_null_when_it_is_only_applicable_as_an_element() =>
+        Prints("whole array or one element", """
+            Count(variadic i32[][] items) : i32 => items.Length;
+            Nulls(variadic str?[] items) : i32 => items.Length;
+            Main()
+            {
+                i32[] item = [1, 2];
+                i32[][] whole = [[1], [2]];
+                Console.WriteLine(Count(item));
+                Console.WriteLine(Count(whole));
+                Console.WriteLine(Nulls(null));
+            }
+            """, "1\n2\n1\n");
+
+    [Fact]
+    public void Exception_names_inherit_final_implementations_but_still_override_virtual_ones() =>
+        Prints("exception name dispatch", """
+            public base class NamedError : Exception
+            {
+                public: final override TypeName() : str => "custom";
+            }
+            public base class IntermediateError : NamedError { }
+            public class LeafError : IntermediateError { }
+            public class OrdinaryError : Exception { }
+            Main()
+            {
+                Exception leaf = new LeafError();
+                Exception ordinary = new OrdinaryError();
+                Console.WriteLine(leaf.TypeName());
+                Console.WriteLine(ordinary.TypeName());
+            }
+            """, "custom\nOrdinaryError\n");
+
+    [Fact]
     public void A_mistake_inside_a_construct_is_reported_once()
     {
         (string Source, string Code, string Says, string What)[] cases =

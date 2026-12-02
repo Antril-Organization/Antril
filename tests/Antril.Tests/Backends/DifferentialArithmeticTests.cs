@@ -557,7 +557,8 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
     {
         var generator = new FloatGenerator(seed, [.. Types.Where(t => t.Width <= widest)]);
         var source = new StringBuilder();
-        var main = new StringBuilder("public Main() : i32\n{\n");
+        // The launcher prints non-void entry results. Only the arithmetic results belong on stdout.
+        var main = new StringBuilder("public Main()\n{\n");
         List<(string, string, string)> lines = [];
         for (int k = 0; k < functions; k++)
         {
@@ -574,7 +575,7 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
                 lines.Add((text, (t.Single ? "f32 " : "f64 ") + t.Bits(t.Round(body.Eval(args))), function));
             }
         }
-        main.Append("\treturn 0;\n}\n");
+        main.Append("}\n");
         return (source.Append(main).ToString(), lines);
     }
 
@@ -587,15 +588,23 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
     }
 
     [Fact]
-    public void Random_float_arithmetic_and_conversions_print_the_exact_result_on_every_back_end()
+    public void Random_float_arithmetic_and_conversions_print_the_exact_result_on_native_back_ends()
     {
         foreach (int seed in Seeds())
         {
-            bool node = FindNode() is not null;
             var (source, lines) = FloatProgram(seed, 60, 128);
-            Run($"float seed {seed}", source, lines, SameFloat, native: true, wasm: node ? [true] : []);
-            if (!node)
-                continue;
+            Run($"float seed {seed}", source, lines, SameFloat, native: true, wasm: []);
+        }
+    }
+
+    [Fact]
+    public void Random_float_arithmetic_and_conversions_print_the_exact_result_in_webassembly()
+    {
+        Assert.SkipWhen(FindNode() is null, "no node on the PATH");
+        foreach (int seed in Seeds())
+        {
+            var (source, lines) = FloatProgram(seed, 60, 128);
+            Run($"float seed {seed}", source, lines, SameFloat, native: false, wasm: [true]);
             (source, lines) = FloatProgram(seed, 60, 64);
             Run($"float seed {seed} (to 64 bits)", source, lines, SameFloat, native: false, wasm: [false]);
         }

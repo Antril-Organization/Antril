@@ -2457,7 +2457,7 @@ namespace Antril.Binding
 
         /// <summary>
         /// Each exception class says its own name (<c>System.Exception.TypeName()</c>, which <c>ToString()</c> and the
-        /// report of an exception nothing caught use) unless it declares it itself.
+        /// report of an exception nothing caught use) unless it declares it itself or inherits a final implementation.
         /// </summary>
         private void AddExceptionNames()
         {
@@ -2469,10 +2469,15 @@ namespace Antril.Binding
                 if (type.IsExternal || !type.IsClass || type == exception || type.Methods.TryGetValue("TypeName", out var own) && own.Any(m => !m.IsStatic && m.Parameters.Length == 0))
                     continue;
                 bool derives = false;
+                MethodSymbol? inherited = null;
                 int guard = 0;
                 for (var at = type.Base; at is not null && guard++ < 1000 && !derives; at = at.Base)
+                {
+                    if (inherited is null && at.Methods.TryGetValue("TypeName", out var methods))
+                        inherited = methods.FirstOrDefault(m => m.IsVirtual && !m.IsStatic && m.GenericCount == 0 && m.Parameters.Length == 0);
                     derives = at == exception;
-                if (derives)
+                }
+                if (derives && (inherited is null || (inherited.Definition.Flags & H.MethodFlags.Final) == 0))
                     Synthesize(type, "TypeName", text, [], SyntheticBody.TypeName);
             }
         }
