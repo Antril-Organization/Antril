@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The diagnostic sites and the programs that reach them (DiagnosticSiteTests). -->
+    <None Include="Diagnostics\sites.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The larva command line the tests run (built first, not referenced). -->
     <ProjectReference Include="$(LarvaRoot)Larva.Cli\Larva.Cli.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

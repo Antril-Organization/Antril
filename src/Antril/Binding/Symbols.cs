@@ -280,7 +280,7 @@ namespace Antril.Binding
     }
 
     /// <summary>A body the compiler writes (a record's members).</summary>
-    internal enum SyntheticBody : byte { None, ToString, Hash, Equals, EnumValue, EnumOf, EnumText }
+    internal enum SyntheticBody : byte { None, ToString, Hash, Equals, EnumValue, EnumOf, EnumText, TypeName }
 
     internal sealed class MethodSymbol(TypeSymbol owner, string name, H.HirType[] parameters, string[] parameterNames, H.HirType result, int index)
     {
@@ -326,6 +326,9 @@ namespace Antril.Binding
         public H.MemberToken Token => Owner.MemberToken(Index, H.MemberKind.Method, Definition.Name, GenericCount, Parameters, Result);
         public H.MethodDef Definition => Owner.Definition.Methods[Index];
         public H.Access Access => Definition.Access;
+
+        /// <summary>Whether the last parameter is <c>variadic</c>: a call may give its elements one by one.</summary>
+        public bool IsVariadic => Definition.Parameters is [.., { Flags: var flags }] && (flags & H.ParameterFlags.Params) != 0;
 
         public bool SameSignature(MethodSymbol other) => Name == other.Name && Parameters.SequenceEqual(other.Parameters);
 

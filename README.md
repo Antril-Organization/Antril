@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="vscode-antril/images/antril.png" alt="Antril" width="112" height="112" />
+  <img src="vscode-antril/images/antril.svg" alt="Antril" width="120" height="120" />
 </p>
 
 <h1 align="center">Antril</h1>
@@ -13,7 +13,8 @@
   <a href="#getting-started">Getting started</a> ·
   <a href="#the-language-at-a-glance">The language</a> ·
   <a href="#building-from-source">Building from source</a> ·
-  <a href="#repository-layout">Layout</a>
+  <a href="#repository-layout">Layout</a> ·
+  <a href="https://antril.org">Website</a>
 </p>
 
 ---
@@ -157,7 +158,7 @@ dotnet ../Larva/Larva.Cli/bin/Debug/net10.0/larva.dll languages
 | `vscode-antril` | The VS Code extension for `.ant` files: syntax highlighting, snippets, file icons and semantic colors. |
 | `tools` | Scripts that publish the native pack for Larva's installers. |
 
-Larva's standard library (`System.Core`, `System.Bindings`) is written in Antril, but it belongs to Larva. It lives in [Larva's `Library/`](https://github.com/Antril-Organization/Larva/tree/master/Library), and Larva's installer compiles it with this pack.
+Larva's standard library (`System.Core`, `System.Bindings`) is written in Antril, but it belongs to Larva. It lives in [Larva's `Library/`](https://github.com/Antril-Organization/Larva/tree/prod/Library), and Larva's installer compiles it with this pack.
 
 ## Contributing
 

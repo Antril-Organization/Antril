@@ -884,8 +884,12 @@ public sealed unsafe class AntrilTests : CheckedTest
             ("1000 nested blocks", Program(new string('{', 1000) + "a = 2;" + new string('}', 1000) + " return a;"), "AN0040"),
             ("500 prefix operators", Program("return " + new string('~', 500) + "a;"), ""),
             ("2000 prefix operators", Program("return " + new string('~', 2000) + "a;"), "AN0040"),
-            ("a chain of 100000 terms", Program("return " + string.Join(" + ", Enumerable.Repeat("a", 100_000)) + ";"), ""),
-            ("a chain of 50000 comparisons and conditions", Program("return " + string.Join(" && ", Enumerable.Repeat("a < 1", 50_000)) + " ? 1 : 0;"), ""),
+            // A chain is bound in a loop, as long as it is; what reads the result later (the checks over the library's
+            // types, the compiled file, the lowering) goes down it, so past BodyBinder.MaxChain terms it is refused here.
+            ("a chain of 5000 terms", Program("return " + string.Join(" + ", Enumerable.Repeat("a", 5_000)) + ";"), ""),
+            ("a chain of 100000 terms", Program("return " + string.Join(" + ", Enumerable.Repeat("a", 100_000)) + ";"), "AN2146"),
+            ("a chain of 5000 comparisons and conditions", Program("return " + string.Join(" && ", Enumerable.Repeat("a < 1", 5_000)) + " ? 1 : 0;"), ""),
+            ("a chain of 50000 comparisons and conditions", Program("return " + string.Join(" && ", Enumerable.Repeat("a < 1", 50_000)) + " ? 1 : 0;"), "AN2146"),
             ("1000 nested type arguments", Program("return a;", deepType + " x;\n"), "AN0040"),
             ("500 nested lambdas", Program("var f = " + string.Concat(Enumerable.Repeat("x => ", 500)) + "0; return a;"), "AN0040"),
             ("700 nested interpolated strings", Program("return " + string.Concat(Enumerable.Repeat("$\"{", 700)) + "a" + string.Concat(Enumerable.Repeat("}\"", 700)) + ".Length;"), "AN0040"),

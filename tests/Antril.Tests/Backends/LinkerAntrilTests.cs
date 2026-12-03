@@ -15,6 +15,8 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
 {
     private const string LibSource = """
         import System;
+        import System.Collections;
+        import System.Runtime;
 
         public static class Lib
         {
@@ -167,6 +169,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             """);
         File.WriteAllText(Path.Combine(root, "app", "App.ant"), """
             import System;
+            import System.Runtime;
 
             Main() : i32
             {
@@ -197,7 +200,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                proj: ../lib
             """);
         var (badCode, badText) = Larva("build", "-o", Path.Combine(root, "bad", "bad.exe"), "--backend", "x64", Path.Combine(root, "bad", "project.queen"));
-        Check("a string cannot cross from the library's domain: the frontend says where (AN1079) and the build explains it", badCode != 0 && badText.Contains("AN1079") && badText.Contains("cannot cross") && badText.Contains("System.Exchange"), badText.Trim());
+        Check("a string cannot cross from the library's domain: the frontend says where (AN1079) and the build explains it", badCode != 0 && badText.Contains("AN1079") && badText.Contains("cannot cross") && badText.Contains("System.Runtime.Exchange"), badText.Trim());
         File.WriteAllText(Path.Combine(root, "app", "project.queen"), """
             queen 1.0;
 
@@ -215,12 +218,31 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             Check($"larva build App.queen ({backend}) links the RefCount library as its own domain", code == 0 && File.Exists(exe), text.Trim());
             if (code != 0)
                 continue;
-            using var process = Process.Start(new ProcessStartInfo(exe) { RedirectStandardOutput = true })!;
-            string[] lines = process.StandardOutput.ReadToEnd().Split((char)10).Select(l => l.Trim()).ToArray();
-            process.WaitForExit(30_000);
+            var run = RunLinkedExecutable(exe);
+            Check($"the program ({backend}) exits successfully", run.Code == 0, run.Error);
+            string[] lines = run.Output.Split((char)10).Select(l => l.Trim()).ToArray();
             Check($"the program ({backend}) calls the library's List and str code in its domain: Twice(4) × 10 + Shout(3) = 126", lines.Length > 0 && lines[0] == "126", string.Join(" | ", lines.Take(2)));
             Check($"a string crosses by packet ({backend}): Exchange.Pack → Lib.Greet → Exchange.Text = \"hi ana\"", lines.Length > 1 && lines[1] == "hi ana", string.Join(" | ", lines.Take(2)));
         }
+    }
+
+    private static (int Code, string Output, string Error) RunLinkedExecutable(string exe)
+    {
+        using var process = Process.Start(new ProcessStartInfo(exe)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        })!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        bool exited = process.WaitForExit(30_000);
+        if (!exited)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            process.WaitForExit();
+        }
+        return (exited ? process.ExitCode : -1, output.Result,
+            exited ? error.Result : "Process timed out after 30 seconds.\n" + error.Result);
     }
 
     /// <summary>
@@ -233,6 +255,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
         string root = TestEnvironment.TempFolder("refcount-build");
         File.WriteAllText(Path.Combine(root, "Trees.ant"), """
             import System;
+            import System.Collections;
 
             public class Node
             {
@@ -314,6 +337,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
         string root = TestEnvironment.TempFolder("parallel-copy");
         File.WriteAllText(Path.Combine(root, "Copy.ant"), """
             import System;
+            import System.Collections;
 
             public class Node
             {
@@ -487,6 +511,256 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             string errors = stderr.Result;
             Check($"{backend}: each exception reaches the nearest catch of its type (1000 small, 1000 large, the rest returned), the last one is reported uncaught",
                 output == "1000 1000 1500500" && process.ExitCode == 1 && errors.Contains("unhandled exception"), $"exit {process.ExitCode}: {output} | {errors.Trim()}");
+        }
+    }
+
+    /// <summary>
+    /// `larva build` of a program linked with a library compiled apart (`assembly:`): Assembly.Loaded has System.Core, the
+    /// library and the program, each with its own types; a type of the library is found by name, made, called, and its
+    /// documentation read from the program.
+    /// </summary>
+    [Fact]
+    public void Larva_build_gives_each_linked_assembly_its_types_and_documentation()
+    {
+        string root = TestEnvironment.TempFolder("assemblies-build");
+        Directory.CreateDirectory(Path.Combine(root, "app"));
+        string shapes = Path.Combine(root, "Shapes.ant");
+        File.WriteAllText(shapes, """
+            import System;
+
+            into namespace Shapes
+            {
+                /// A circle of a radius.
+                public class Circle
+                {
+                    public:
+                        /// The radius.
+                        f64 Radius;
+                        new() { Radius = 2.0; }
+                        /// Three times the radius squared.
+                        Area() : f64 => 3.0 * Radius * Radius;
+                }
+
+                internal class Hidden { }
+            }
+            """);
+        var (libCode, libText) = Larva("lib", "-o", Path.Combine(root, "Shapes.dll"), shapes);
+        Check("larva lib compiles the Shapes library", libCode == 0, libText.Trim());
+        File.WriteAllText(Path.Combine(root, "app", "App.ant"), """
+            import System;
+            import System.Reflection;
+
+            Main() : i32
+            {
+                loop (Assembly a in Assembly.Loaded)
+                    Console.WriteLine(a.Name + " " + a.IsEntry + " " + (a.GetTypes().Length > 0));
+                if (Assembly.Named("Shapes") is Assembly s)
+                {
+                    loop (Type t in s.GetTypes())
+                        Console.WriteLine(t.FullName + " " + t.IsPublic + " " + (t.Assembly == s));
+                }
+                if (Type.Find("Shapes.Circle") is Type circle && circle.GetMethod("Area") is MethodInfo area)
+                {
+                    Console.WriteLine(circle.Documentation ?? "-");
+                    Console.WriteLine(area.Documentation ?? "-");
+                    Console.WriteLine(circle.GetField("Radius")?.Documentation ?? "-");
+                    Console.WriteLine(area.Invoke(Activator.CreateInstance(circle), []) is f64 value ? value : -1.0);
+                }
+                Console.WriteLine(typeof(str).Assembly?.Name ?? "none");
+                Console.WriteLine(Assembly.Entry?.Name ?? "none");
+                return 0;
+            }
+            """);
+        File.WriteAllText(Path.Combine(root, "app", "project.queen"), """
+            queen 1.0;
+
+            chunk PROJ:
+               name: App,
+               type: exe
+
+            chunk DEPS:
+               assembly: ../Shapes.dll
+            """);
+        string[] expected =
+        [
+            "System.Core false true", "Shapes false true", "App true false",
+            "Shapes.Circle true true", "Shapes.Hidden false true",
+            "A circle of a radius.", "Three times the radius squared.", "The radius.", "12",
+            "System.Core", "App",
+        ];
+        foreach (string backend in new[] { "x64", "llvm" })
+        {
+            string exe = Path.Combine(root, "app", $"app-{backend}.exe");
+            var (code, text) = Larva("build", "-o", exe, "--backend", backend, Path.Combine(root, "app", "project.queen"));
+            Check($"larva build ({backend}) links the program with Shapes.dll", code == 0 && File.Exists(exe), text.Trim());
+            if (code != 0)
+                continue;
+            var run = RunLinkedExecutable(exe);
+            Check($"the program ({backend}) exits successfully", run.Code == 0, run.Error);
+            string[] lines = run.Output.Split((char)10).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+            Check($"the program ({backend}) sees its three assemblies, Shapes' types and their documentation", lines.SequenceEqual(expected), string.Join(" | ", lines));
+        }
+    }
+
+    /// <summary>
+    /// A program that loads a plugin while it runs (Assembly.Load), both built against a library they share (Contract):
+    /// the plugin's classes implement its interface and derive from its classes, so the program uses them as its own
+    /// (interface calls, overrides, `is`, catching a plugin's exception by the library's class); its statics are the
+    /// program's (one Type per type); objects of both live in one heap through collections. On x64 and LLVM, and the two
+    /// mixed; a plugin built for another GC is refused.
+    /// </summary>
+    [Fact]
+    public void A_program_loads_a_plugin_that_shares_its_runtime_and_libraries()
+    {
+        string root = TestEnvironment.TempFolder("plugin-build");
+        foreach (var folder in new[] { "plugin", "other", "host" })
+            Directory.CreateDirectory(Path.Combine(root, folder));
+        string contract = Path.Combine(root, "Contract.ant");
+        File.WriteAllText(contract, """
+            import System;
+
+            into namespace Contract
+            {
+                public interface IGreeter { Greet(str who) : str; }
+
+                public class Part
+                {
+                    public:
+                        virtual Size() : i32 => 1;
+                        Twice() : i32 => Size() * 2;
+                }
+
+                public class Refused : Exception
+                {
+                    public:
+                        new(str message) : base(message) { }
+                }
+            }
+            """);
+        var (libCode, libText) = Larva("lib", "-o", Path.Combine(root, "Contract.dll"), contract);
+        Check("larva lib compiles the library the program and the plugin share", libCode == 0, libText.Trim());
+        string pluginSource = """
+            import System;
+            import System.Collections;
+            import Contract;
+
+            into namespace Hello
+            {
+                /// Greets in Spanish.
+                public class Spanish : Part, IGreeter
+                {
+                    public:
+                        new() { }
+                        Greet(str who) : str => "hola " + who;
+                        override Size() : i32 => 21;
+                }
+
+                public class Angry : Refused
+                {
+                    public:
+                        new(str message) : base("angry: " + message) { }
+                }
+
+                public static class Tools
+                {
+                    static List<str> seen = new List<str>();
+
+                    public:
+                        /// Adds two numbers.
+                        static Add(i32 a, i32 b) : i32 => a + b;
+                        static Refuse() { throw new Angry("no"); }
+                        static Count() : i32 { seen.Add("x"); return seen.Count; }
+                        static Make(i32 n) : List<Part>
+                        {
+                            List<Part> parts = new List<Part>();
+                            loop (i32 i = 0..n)
+                                parts.Add(i % 2 == 0 ? new Spanish() : new Part());
+                            return parts;
+                        }
+                        static TextType() : Type => typeof(str);
+                }
+            }
+            """;
+        File.WriteAllText(Path.Combine(root, "plugin", "Hello.ant"), pluginSource);
+        File.WriteAllText(Path.Combine(root, "plugin", "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Hello,\n   type: plugin\n\nchunk DEPS:\n   assembly: ../Contract.dll\n");
+        File.WriteAllText(Path.Combine(root, "other", "Hello.ant"), pluginSource);
+        File.WriteAllText(Path.Combine(root, "other", "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Other,\n   type: plugin\n\nchunk BUILD:\n   gc: refcount\n\nchunk DEPS:\n   assembly: ../Contract.dll\n");
+        File.WriteAllText(Path.Combine(root, "host", "App.ant"), """
+            import System;
+            import System.Collections;
+            import System.Reflection;
+            import System.Runtime;
+            import Contract;
+
+            Main() : i32
+            {
+                str folder = Environment.GetCommandLineArgs()[0];
+                Assembly? loaded = null;
+                try { loaded = Assembly.Load(folder + "/plugin/bin/Hello.dll"); }
+                catch (AssemblyLoadError e) { Console.WriteLine("error: " + e.Message); return 1; }
+                if (loaded is not Assembly hello)
+                    return 1;
+                Console.WriteLine(hello.Name + " " + hello.GetTypes().Length + " " + Assembly.Loaded.Length + " " + (Assembly.Load(folder + "/plugin/bin/Hello.dll") == hello));
+                if (Type.Find("Hello.Spanish") is Type spanish)
+                {
+                    any made = Activator.CreateInstance(spanish);
+                    Console.WriteLine(spanish.Documentation ?? "-");
+                    if (made is IGreeter g)
+                        Console.WriteLine(g.Greet("ana"));
+                    if (made is Part p)
+                        Console.WriteLine(p.Twice());
+                    Console.WriteLine(spanish.Assembly == hello);
+                }
+                if (Type.Find("Hello.Tools") is Type tools)
+                {
+                    Console.WriteLine(tools.GetMethod("Add")?.Invoke(null, [2, 3]) is i32 sum ? sum : -1);
+                    Console.WriteLine(tools.GetMethod("Add")?.Documentation ?? "-");
+                    try { tools.GetMethod("Refuse")?.Invoke(null, []); }
+                    catch (Refused r) { Console.WriteLine("caught " + r.Message); }
+                    tools.GetMethod("Count")?.Invoke(null, []);
+                    Console.WriteLine(tools.GetMethod("Count")?.Invoke(null, []) is i32 c ? c : -1);
+                    i32 total = 0;
+                    loop (i32 round = 0..50)
+                    {
+                        if (tools.GetMethod("Make")?.Invoke(null, [1000]) is List<Part> parts)
+                        {
+                            loop (Part part in parts)
+                                total += part.Twice();
+                        }
+                        GC.Collect();
+                    }
+                    Console.WriteLine(total);
+                    Console.WriteLine(tools.GetMethod("TextType")?.Invoke(null, []) == typeof(str));
+                }
+                try { Assembly.Load(folder + "/other/bin/Other.dll"); }
+                catch (AssemblyLoadError e) { Console.WriteLine(e.Message.Contains("another runtime")); }
+                try { Assembly.Load(folder + "/nope.dll"); }
+                catch (AssemblyLoadError e) { Console.WriteLine(e.Message.Contains("cannot load")); }
+                return 0;
+            }
+            """);
+        File.WriteAllText(Path.Combine(root, "host", "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Host,\n   type: exe\n\nchunk DEPS:\n   assembly: ../Contract.dll\n");
+        string[] expected = ["Hello 3 4 true", "Greets in Spanish.", "hola ana", "42", "true", "5", "Adds two numbers.", "caught angry: no", "2", "1100000", "true", "true", "true"];
+        var (otherCode, otherText) = Larva("build", Path.Combine(root, "other", "project.queen"));
+        Check("a plugin built for another GC builds (and is refused when loaded)", otherCode == 0, otherText.Trim());
+        foreach (var (pluginBackend, hostBackend) in new[] { ("x64", "x64"), ("llvm", "llvm"), ("x64", "llvm") })
+        {
+            var (pluginCode, pluginText) = Larva("build", "--backend", pluginBackend, Path.Combine(root, "plugin", "project.queen"));
+            Check($"larva build of a `type: plugin` project ({pluginBackend}) makes its DLL", pluginCode == 0 && File.Exists(Path.Combine(root, "plugin", "bin", "Hello.dll")), pluginText.Trim());
+            var (hostCode, hostText) = Larva("build", "--backend", hostBackend, Path.Combine(root, "host", "project.queen"));
+            string exe = Path.Combine(root, "host", "bin", "Host.exe");
+            Check($"larva build of a program that calls Assembly.Load ({hostBackend}) builds it on the shared runtime",
+                hostCode == 0 && hostText.Contains("loads plugins") && File.Exists(Path.Combine(root, "host", "bin", "larva_rt.dll")), hostText.Trim());
+            if (pluginCode != 0 || hostCode != 0)
+                continue;
+            var start = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(root);
+            using var process = Process.Start(start)!;
+            var errors = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+            string[] lines = process.StandardOutput.ReadToEnd().Split((char)10).Select(l => l.Trim()).Where(l => l.Length > 0).ToArray();
+            process.WaitForExit(60_000);
+            Check($"the program (plugin {pluginBackend}, program {hostBackend}) uses the plugin's classes as its own", lines.SequenceEqual(expected),
+                string.Join(" | ", lines) + " " + errors.Result.Trim());
         }
     }
 

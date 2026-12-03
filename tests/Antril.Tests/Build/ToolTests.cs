@@ -39,6 +39,7 @@ public sealed class ToolTests : CheckedTest
             """);
         File.WriteAllText(Path.Combine(tool, "Main.ant"), """
             import System;
+            import System.Collections;
 
             Main() : i32
             {
@@ -88,6 +89,25 @@ public sealed class ToolTests : CheckedTest
         Check("uninstalled, its profile goes with it: QN140", noProfileCode == 1 && noProfileText.Contains("QN140"), noProfileText.Trim());
         var (goneCode, goneText) = Larva(app, "greet");
         Check("then `larva greet` is not a command (larva's usage)", goneCode == 2 && goneText.Contains("usage: larva"), goneText.Trim());
+
+        // A profile package (`type: profile`): published with Hive, added to a project as a package, read there.
+        string shopProfile = Path.Combine(root, "shop-profile");
+        Directory.CreateDirectory(Path.Combine(shopProfile, "profiles", "shop"));
+        File.Copy(Path.Combine(tool, "hive.key"), Path.Combine(shopProfile, "hive.key"));
+        File.WriteAllText(Path.Combine(shopProfile, "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: ShopProfile,\n   type: profile,\n   version: v1.0,\n   author: Test\n\nchunk HIVE:\n   provider: ../registry,\n   sign: hive.key\n");
+        File.WriteAllText(Path.Combine(shopProfile, "profiles", "shop", "template.tqueen"), "tqueen 1.0;\nprofile shop: \"A shop\"\nchunk SHOP:\n   size: INT(1..9) = 3\n");
+        var (profileBuildCode, profileBuildText) = Larva(shopProfile, "build");
+        Check("larva build of a profile project checks it (nothing compiled)", profileBuildCode == 0 && profileBuildText.Contains("1 profile(s)"), profileBuildText.Trim());
+        var (profilePublishCode, profilePublishText) = Larva(shopProfile, "hive", "publish");
+        Check("larva hive publish packs a `type: profile` project", profilePublishCode == 0 && profilePublishText.Contains("published Test/ShopProfile 1.0"), profilePublishText.Trim());
+        var (addProfileCode, addProfileText) = Larva(app, "hive", "add", "Test/ShopProfile");
+        Check("larva hive add: the profile package in DEPS, installed", addProfileCode == 0 && File.ReadAllText(Path.Combine(app, "project.queen")).Contains("package: Test/ShopProfile"), addProfileText.Trim());
+        File.WriteAllText(Path.Combine(app, "shop.queen"), "queen 1.0;\n\nchunk SHOP:\n   size: 5\n");
+        var (shopReadCode, shopReadText) = Larva(app, "queen", "read", "shop.queen");
+        Check("shop.queen is read with the profile the package brings", shopReadCode == 0 && shopReadText.Contains("\"profile\": \"shop\"") && shopReadText.Contains("\"size\": \"5\""), shopReadText.Trim());
+        File.WriteAllText(Path.Combine(app, "Main.ant"), "import System;\n\nMain()\n{\n    Console.WriteLine(\"app\");\n}\n");
+        var (appBuildCode, appBuildText) = Larva(app, "build", "--check");
+        Check("…and the project that uses it still builds (a profile package adds no code)", appBuildCode == 0, appBuildText.Trim());
 
         // For the user: from this machine's registry, run from any folder.
         Larva(root, "config", "hive.provider", registry);

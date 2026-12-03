@@ -190,7 +190,7 @@ public sealed class LanguagePackTests : CheckedTest
 
         string templates = Path.Combine(root, "templates");
         var (packCode, packText) = Larva("new", "--pack", Path.Combine(Repositories.Larva, "Templates", "Console App"), "-o", templates);
-        string packed = Path.Combine(templates, "Console App");
+        string packed = Path.Combine(templates, "console-app"); // installed in lower case, by its identifier
         Check("larva new --pack compiles a template to template.lva, without its sources",
             packCode == 0 && File.Exists(Path.Combine(packed, "template.lva")) && File.Exists(Path.Combine(packed, "template.json")) && !Directory.Exists(Path.Combine(packed, "src")), packText.Trim());
         var environment = new Dictionary<string, string> { ["LARVA_TEMPLATES"] = templates };

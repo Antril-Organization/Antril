@@ -25,15 +25,15 @@ namespace Antril.Binding
         private DiagnosticBag bag;
         private readonly DeclarationScope scope;
         private readonly SourceText source;
-        private readonly List<H.HirLocal> locals = [];
-        private readonly List<Dictionary<string, int>> scopes = [];
+        private List<H.HirLocal> locals = [];
+        private List<Dictionary<string, int>> scopes = [];
         private readonly Dictionary<string, int> parameters = new(StringComparer.Ordinal);
 
         /// <summary>What binding finds where (only while analyzing for an editor).</summary>
-        private readonly BindingRecorder? recorder;
+        private BindingRecorder? recorder;
 
         /// <summary>The source span of each scope in <see cref="scopes"/> (where its locals can be used).</summary>
-        private readonly List<TextSpan> containers = [];
+        private List<TextSpan> containers = [];
 
         /// <summary>Enclosing loops and switches, innermost last (true: a loop).</summary>
         private List<bool> breakables = [];
@@ -77,13 +77,18 @@ namespace Antril.Binding
             if ((method.Definition.Flags & H.MethodFlags.Unsafe) != 0 || (owner.Definition.Flags & H.TypeFlags.Unsafe) != 0)
                 unsafeDepth++;
             var visible = new List<TypeSymbol>();
+            // A namespace's functions and fields: the program's own, then the ones the libraries referenced declare there.
+            static void See(Binder binder, List<TypeSymbol> visible, string ns)
+            {
+                foreach (var module in binder.NamespaceModules(ns))
+                    if (!visible.Contains(module))
+                        visible.Add(module);
+            }
             foreach (var ns in scope.Enclosing())
-                if (binder.Modules.TryGetValue(ns, out var module) && !visible.Contains(module))
-                    visible.Add(module);
+                See(binder, visible, ns);
             enclosingModules = visible.Count;
             foreach (var ns in scope.Imports)
-                if (binder.Modules.TryGetValue(ns, out var module) && !visible.Contains(module))
-                    visible.Add(module);
+                See(binder, visible, ns);
             modules = [.. visible];
             fileIndex = binder.Assembly.Files.IndexOf(source.Path);
         }
@@ -110,6 +115,8 @@ namespace Antril.Binding
         /// <summary>Adds <paramref name="target"/> to what <paramref name="param"/> converts to (a requirement its arguments meet), once.</summary>
         private void PromiseConversion(H.GenericParamType param, H.HirType target)
         {
+            if (speculative)
+                return;
             var generics = param.Owner == H.GenericOwner.Type ? owner.Definition.Generics : method.Definition.Generics;
             if (param.Index >= generics.Count)
                 return;
@@ -124,6 +131,8 @@ namespace Antril.Binding
         /// <summary>Adds <paramref name="source"/> to what converts into <paramref name="param"/> (a requirement its arguments meet), once.</summary>
         private void PromiseConversionFrom(H.GenericParamType param, H.HirType source)
         {
+            if (speculative)
+                return;
             var generics = param.Owner == H.GenericOwner.Type ? owner.Definition.Generics : method.Definition.Generics;
             if (param.Index >= generics.Count)
                 return;
@@ -190,13 +199,22 @@ namespace Antril.Binding
 
         private static bool IsError(H.HirType type) => ReferenceEquals(type, ErrorType) || type is H.NamedType { Type.Value: int.MaxValue };
 
-        private string Show(H.HirType type) => IsError(type) ? "?"
-            : type is H.GenericParamType p && (p.Owner == H.GenericOwner.Type ? owner.Definition.Generics : method.Definition.Generics) is { } generics && p.Index < generics.Count ? generics[p.Index].Name
-            : Words(H.Text.HirPrinter.Print(type, binder.Assembly));
+        private string Show(H.HirType type) => IsError(type) ? "?" : binder.Shown(type, OwnGeneric);
 
         /// <summary>The core library's `any` and `str` as the words a program writes, not their full names.</summary>
-        private static string Words(string printed) => printed
-            .Replace("[System.Core]System.String<u8>", "str").Replace("[System.Core]System.Any", "any");
+        internal static string Words(string printed)
+        {
+            printed = printed.Replace("[System.Core]System.String<u8>", "str").Replace("[System.Core]System.Any", "any")
+                .Replace(NullName + "??", "null").Replace(NullName + "?", "null");
+            // A type of another library by its name, without the library's (`System.INumber<P>`, not `[System.Core]System.INumber<P>`).
+            return printed.Contains('[') ? LibraryPrefix().Replace(printed, "") : printed;
+        }
+
+        /// <summary>How the type of a bare <c>null</c> prints (it is no type a program has).</summary>
+        private const string NullName = "T2147483646";
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"\[[A-Za-z_][^\[\]]*\](?=[A-Za-z_$])")]
+        private static partial System.Text.RegularExpressions.Regex LibraryPrefix();
 
         public H.HirBody Bind()
         {
@@ -503,7 +521,7 @@ namespace Antril.Binding
         }
 
         /// <summary>Where each local is declared (recorded locals only).</summary>
-        private readonly Dictionary<int, TextSpan> localSpans = [];
+        private Dictionary<int, TextSpan> localSpans = [];
 
         private int? LookupLocal(string name)
         {
@@ -515,7 +533,7 @@ namespace Antril.Binding
             return null;
         }
 
-        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag);
+        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag, record: !speculative);
 
         // ── Statements ─────────────────────────────────────
 
@@ -816,14 +834,14 @@ namespace Antril.Binding
         }
 
         /// <summary>The local constants (<c>const T x = v;</c>) declared: their values (a value made of constants: none).</summary>
-        private readonly Dictionary<int, (H.HirConstant? Value, H.HirType Type)> localConstants = [];
+        private Dictionary<int, (H.HirConstant? Value, H.HirType Type)> localConstants = [];
 
         /// <summary>
         /// The integer literals whose type came from where they stand (`i8 j = 100`: an i8), and what folding them
         /// gives: an operator on two of them is computed when compiling and does not wrap. A suffixed or cast literal
         /// (`1i128 << 127`, `(u256)0 - (u256)1`) says its type itself and keeps the run time's arithmetic.
         /// </summary>
-        private readonly HashSet<H.Expr> contextual = new(ReferenceEqualityComparer.Instance);
+        private HashSet<H.Expr> contextual = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>The values of the local constants in scope, by name, for the constants that name them.</summary>
         private (H.HirConstant Value, H.HirType Type)? LocalConstant(string name) =>
@@ -974,9 +992,10 @@ namespace Antril.Binding
             recorder!.Add(new RecordedSpan(source, expression.Span, RecordedKind.Expression) { Type = bound.Type });
             var nameSpan = expression switch
             {
-                NameExpr n => n.Span,
+                // The name alone, without its type arguments (`Convert<i32>(x)`: `Convert`).
+                NameExpr n => new TextSpan(n.Span.Start, n.Name.Length),
                 MemberExpr m => m.NameSpan,
-                CallExpr { Target: NameExpr n } => n.Span,
+                CallExpr { Target: NameExpr n } => new TextSpan(n.Span.Start, n.Name.Length),
                 CallExpr { Target: MemberExpr m } => m.NameSpan,
                 NewExpr n => n.Type.Span,
                 _ => (TextSpan?)null,
@@ -1006,8 +1025,18 @@ namespace Antril.Binding
             }
         }
 
+        private bool HasResource(string name)
+        {
+            foreach (var resource in binder.Assembly.Resources)
+                if (resource.Name == name)
+                    return true;
+            return false;
+        }
+
         private H.Expr ExpressionCore(Expr expression, H.HirType? expected)
         {
+            if (expression is MemberExpr or CallExpr or IndexExpr or UnaryExpr { Operator: UnaryOperator.NotNull } && ConditionalChain(expression, expected) is { } chain)
+                return chain;
             switch (expression)
             {
                 case BoundExpr bound:
@@ -1048,7 +1077,8 @@ namespace Antril.Binding
                         return Failed("AN2019", "string literals are `System.String`s of the core library, which this program does not have", s.Span);
                     return new H.LiteralExpr(new H.StringConstant(s.Value), binder.StringType!);
                 case ResourceLiteral r:
-                    if (!binder.Assembly.Resources.Any(x => x.Name == r.Name))
+                    // No lambda over `r` or `a` in this switch: what one captures is set aside for every expression bound.
+                    if (!HasResource(r.Name))
                         return Failed("AN2139", $"the program has no resource \"{r.Name}\" (a `chunk RESOURCES` entry of its .queen)", r.Span);
                     return new H.ResourceExpr(r.Name, new H.ArrayType(H.HirType.U8));
                 case NullLiteral n:
@@ -1123,7 +1153,7 @@ namespace Antril.Binding
                 {
                     var type = Resolve(cast.Type) ?? ErrorType;
                     binder.CheckDeclared(type, OwnGeneric, source, cast.Type.Span);
-                    var value = Expression(cast.Operand, type);
+                    var value = Expression(cast.Operand, type is H.PrimitiveType && Computes(cast.Operand) ? null : type);
                     contextual.Remove(value); // `(u256)0 - (u256)1`: a cast literal says its type itself, and wraps as the run time does
                     return Convert(value, type, cast.Span, explicitly: true);
                 }
@@ -1142,6 +1172,18 @@ namespace Antril.Binding
                     var inner = type is H.NullableType n ? n.Inner : type;
                     if (IsError(type) || IsError(value.Type))
                         return new H.DefaultExpr(ErrorType);
+                    // An `any` (or an interface) to what it holds in a box, an array, a function, a value: its value or null.
+                    var valueInner = value.Type is H.NullableType held ? held.Inner : value.Type;
+                    if ((IsAny(valueInner) || IsInterface(valueInner)) && IsValueType(inner) || IsAny(valueInner) && Opaque(inner) && BoxedSymbol() is not null)
+                    {
+                        var boxedTest = TypeTest(inner, value.Type, test.Span);
+                        int spilled = Declare($"$as{locals.Count}", value.Type, default);
+                        var local = new H.LocalExpr(spilled, value.Type);
+                        var result = new H.NullableType(inner);
+                        var unboxed = new H.ConvertExpr(Convert(local, inner, test.Span, explicitly: true), H.ConversionKind.Wrap, result);
+                        return new H.BlockExpr([new H.LocalStmt(spilled, value)],
+                            new H.ConditionalExpr(new H.IsExpr(local, boxedTest, H.HirType.Bool), unboxed, new H.LiteralExpr(new H.NullConstant(), result), result), result);
+                    }
                     if (!IsReference(inner) || !IsReference(value.Type is H.NullableType vn ? vn.Inner : value.Type))
                         return Failed("AN2020", "`as` converts between object types", test.Span);
                     TypeTest(type, value.Type, test.Span); // a test that can never hold is an error, as with `is`
@@ -1170,6 +1212,9 @@ namespace Antril.Binding
                     }
                     return new H.NewArrayExpr(element, lengths, new H.ArrayType(element, lengths.Length));
                 }
+                // For a nullable array (`i32[]? x = [1, 2]`, an `any?[]?` parameter) a literal is the array's.
+                case ArrayLiteralExpr a when expected is H.NullableType { Inner: H.ArrayType inner }:
+                    return ExpressionCore(a, inner);
                 case ArrayLiteralExpr a when expected is H.ArrayType { Rank: > 1 } grid:
                     return GridLiteral(a, grid);
                 case ArrayLiteralExpr a:
@@ -1184,7 +1229,10 @@ namespace Antril.Binding
                     }
                     if (element is null)
                         return Failed("AN2024", "the type of an empty array literal comes from where it goes", a.Span);
-                    return new H.ArrayLiteralExpr(element, [.. items.Select((x, i) => Convert(x, element, a.Elements[i].Span))], new H.ArrayType(element));
+                    var converted = new H.Expr[items.Count];
+                    for (int i = 0; i < converted.Length; i++)
+                        converted[i] = Convert(items[i], element, a.Elements[i].Span);
+                    return new H.ArrayLiteralExpr(element, [.. converted], new H.ArrayType(element));
                 }
                 case DefaultExpr d:
                 {
@@ -1347,12 +1395,12 @@ namespace Antril.Binding
         {
             for (int m = 0; m < modules.Length; m++)
             {
-                if (m == enclosingModules && PickedModule(name) is var (picked, original) && picked.Fields.TryGetValue(original, out var taken))
+                if (m == enclosingModules && PickedField(name) is { } taken)
                     return taken;
                 if (modules[m].Fields.TryGetValue(name, out var field))
                     return field;
             }
-            return modules.Length == enclosingModules && PickedModule(name) is var (last, lastName) && last.Fields.TryGetValue(lastName, out var lastField) ? lastField : null;
+            return modules.Length == enclosingModules ? PickedField(name) : null;
         }
 
         private static readonly List<MethodSymbol> NoFunctions = [];
@@ -1362,17 +1410,21 @@ namespace Antril.Binding
         {
             for (int m = 0; m < modules.Length; m++)
             {
-                if (m == enclosingModules && PickedModule(name) is var (picked, original) && picked.Methods.TryGetValue(original, out var taken))
+                if (m == enclosingModules && PickedFunctions(name) is { Count: > 0 } taken)
                     return taken;
                 if (modules[m].Methods.TryGetValue(name, out var functions))
-                    return functions;
+                    return binder.ReferenceModules.ContainsKey(modules[m].Namespace)
+                        ? binder.NamespaceFunctions(modules[m].Namespace, name)
+                        : functions;
             }
-            return modules.Length == enclosingModules && PickedModule(name) is var (last, lastName) && last.Methods.TryGetValue(lastName, out var lastFunctions) ? lastFunctions : NoFunctions;
+            return modules.Length == enclosingModules ? PickedFunctions(name) : NoFunctions;
         }
 
-        /// <summary>The module of the namespace a name is taken from by the file's imports, and the name it has there.</summary>
-        private (TypeSymbol Module, string Name)? PickedModule(string name) =>
-            scope.Picked.TryGetValue(name, out var picked) && binder.Modules.TryGetValue(picked.Namespace, out var module) ? (module, picked.Name) : null;
+        private FieldSymbol? PickedField(string name) =>
+            scope.Picked.TryGetValue(name, out var picked) ? binder.NamespaceField(picked.Namespace, picked.Name) : null;
+
+        private List<MethodSymbol> PickedFunctions(string name) =>
+            scope.Picked.TryGetValue(name, out var picked) ? binder.NamespaceFunctions(picked.Namespace, picked.Name) : NoFunctions;
 
         /// <summary>Whether a name in an expression means a value (a local, a parameter, a field) rather than a type.</summary>
         private bool IsValueName(string name) =>
@@ -1422,7 +1474,7 @@ namespace Antril.Binding
                 return Failed("AN2037", $"`{type.Name}` has no field `{member.Name}`", member.NameSpan);
             }
             // `Geo.Scale`, `G.Max` (an alias of the namespace): a top-level field or constant of a namespace.
-            if (NamespaceOf(member.Target) is { } ns && binder.Modules.TryGetValue(ns, out var module) && module.Fields.TryGetValue(member.Name, out var moduleField))
+            if (NamespaceOf(member.Target) is { } ns && binder.NamespaceField(ns, member.Name) is { } moduleField)
                 return FieldAccess(null, moduleField, member.Span);
             return MemberOf(Expression(member.Target, null), member);
         }
@@ -1445,6 +1497,72 @@ namespace Antril.Binding
                 return new H.ConditionalAccessExpr(target, bound, H.HirType.Void);
             var type = bound.Type is H.NullableType ? bound.Type : new H.NullableType(bound.Type);
             return new H.ConditionalAccessExpr(target, Convert(bound, type, span), type);
+        }
+
+        /// <summary>
+        /// <c>x!</c>: the value of a nullable <c>x</c>, a <c>T</c> from a <c>T?</c>; a <c>System.NullError</c> when it is null.
+        /// A value that is never null is itself.
+        /// </summary>
+        private H.Expr NotNull(UnaryExpr unary, H.HirType? expected)
+        {
+            return NotNull(Expression(unary.Operand, expected is null or H.NullableType || IsError(expected) ? expected : new H.NullableType(expected)), unary.Operand, unary.Span);
+        }
+
+        /// <summary><c>x!</c> of a bound <c>x</c> (written as <paramref name="written"/>).</summary>
+        private H.Expr NotNull(H.Expr operand, Expr written, TextSpan span)
+        {
+            if (IsError(operand.Type) || operand.Type is not H.NullableType { Inner: var inner })
+                return operand;
+            if (binder.Types.GetValueOrDefault("System.NullError") is not { IsClass: true } error || binder.StringType is not { } text
+                || error.Constructors.FirstOrDefault(c => c.Parameters.Length == 1 && c.Parameters[0] == text) is not { } constructor)
+                return Convert(operand, inner, span, explicitly: true);
+            int held = Declare($"$notnull{locals.Count}", operand.Type, default);
+            var value = new H.LocalExpr(held, operand.Type);
+            var message = new H.LiteralExpr(new H.StringConstant($"`{source[written.Span]}` is null"), text);
+            var isNull = new H.BinaryExpr(H.BinaryOp.Equal, value, new H.LiteralExpr(new H.NullConstant(), operand.Type), H.HirType.Bool);
+            var check = new H.IfStmt(isNull, new H.ThrowStmt(new H.NewExpr(constructor.Token, [message], [], error.Type)), null);
+            return new H.BlockExpr([new H.LocalStmt(held, operand), check], new H.ConvertExpr(value, H.ConversionKind.Unwrap, inner), inner);
+        }
+
+        /// <summary>
+        /// <c>a?.B().C</c>, <c>a?.Items[0]</c>, <c>a?.B!.C</c>: when <c>a</c> is null the whole chain after it is skipped
+        /// and the value is null, not only <c>a?.B()</c>. The chain is bound as one conditional access over <c>a</c>.
+        /// </summary>
+        private H.Expr? ConditionalChain(Expr expression, H.HirType? expected)
+        {
+            if (Split(expression, null, top: true) is not (_, { } target))
+                return null;
+            return ConditionalAccess(target, receiver => Expression(Split(expression, new BoundExpr(receiver, target.Span), top: true)!.Value.Plain, expected), expression.Span);
+        }
+
+        /// <summary>
+        /// The nearest <c>?.</c> below the top of a chain of members, calls, indexes and <c>!</c>: the chain with that access
+        /// made plain over <paramref name="hole"/>, and the access's target. Null when the chain has none (or the top is one).
+        /// </summary>
+        private static (Expr Plain, Expr Target)? Split(Expr e, Expr? hole, bool top, int depth = 0)
+        {
+            // A chain longer than an expression may nest is reported where it is bound (AN2146), not walked here.
+            if (depth > Syntax.Parser.MaxNesting)
+                return null;
+            switch (e)
+            {
+                case MemberExpr { NullConditional: true } member:
+                    return top ? null : (member with { Target = hole ?? member.Target, NullConditional = false }, member.Target);
+                case CallExpr { Target: MemberExpr { NullConditional: true } member } call:
+                    return top ? null : (call with { Target = member with { Target = hole ?? member.Target, NullConditional = false } }, member.Target);
+                case MemberExpr member when Split(member.Target, hole, false, depth + 1) is var (plain, target):
+                    return (member with { Target = plain }, target);
+                case CallExpr { Target: MemberExpr member } call when Split(member.Target, hole, false, depth + 1) is var (plain, target):
+                    return (call with { Target = member with { Target = plain } }, target);
+                case CallExpr { Target: not MemberExpr } call when Split(call.Target, hole, false, depth + 1) is var (plain, target):
+                    return (call with { Target = plain }, target);
+                case IndexExpr index when Split(index.Target, hole, false, depth + 1) is var (plain, target):
+                    return (index with { Target = plain }, target);
+                case UnaryExpr { Operator: UnaryOperator.NotNull } unary when Split(unary.Operand, hole, false, depth + 1) is var (plain, target):
+                    return (unary with { Operand = plain }, target);
+                default:
+                    return null;
+            }
         }
 
         /// <summary>Member <c>.Name</c> of a value (not of a type).</summary>
@@ -1707,7 +1825,7 @@ namespace Antril.Binding
             if (binder.StringType is not { } text)
                 return Failed("AN2019", "`nameof` gives a `System.String` of the core library, which this program does not have", call.Span);
             if (call.Arguments is not [NameExpr or MemberExpr] || call.Arguments[0] is NameExpr { TypeArguments.Length: > 0 } || call.Arguments[0] is MemberExpr { TypeArguments.Length: > 0 })
-                return Failed("AN2141", "`nameof` takes one name: `nameof(count)`, `nameof(Point.x)`, `nameof(System.List)`", call.Span);
+                return Failed("AN2141", "`nameof` takes one name: `nameof(count)`, `nameof(Point.x)`, `nameof(System.Collections.List)`", call.Span);
             var argument = call.Arguments[0];
             string name = argument is NameExpr n ? n.Name : ((MemberExpr)argument).Name;
             if (!Names(argument))
@@ -1731,18 +1849,29 @@ namespace Antril.Binding
                         if (binder.TypeNamed(written, scope) is not null || NamespaceOf(written) is not null)
                             return true;
                         if (StaticTarget(member.Target) is { } type)
-                            return type.FindField(member.Name) is not null || type.FindProperty(member.Name) is not null || type.FindMethods(member.Name).Count > 0;
+                            return Named(type, member, null);
                         if (NamespaceOf(member.Target) is { } ns)
-                            return binder.Modules.TryGetValue(ns, out var module) && (module.Fields.ContainsKey(member.Name) || module.Methods.ContainsKey(member.Name));
+                            return binder.NamespaceModules(ns).Any(m => m.Fields.ContainsKey(member.Name) || m.Methods.ContainsKey(member.Name));
                         var receiver = Expression(member.Target, null);
                         if (IsError(receiver.Type))
                             return true; // already reported
-                        return binder.MemberSymbolOf(receiver.Type) is { } symbol
-                            && (symbol.FindField(member.Name) is not null || symbol.FindProperty(member.Name) is not null || symbol.FindMethods(member.Name).Count > 0)
+                        return binder.MemberSymbolOf(receiver.Type) is { } symbol && Named(symbol, member, receiver.Type)
                             || receiver.Type is H.ArrayType && member.Name == "Length";
                     }
                 }
                 return false;
+            }
+
+            // Whether the type has a member of the name; the editor is told which (its color, its hover, its definition).
+            bool Named(TypeSymbol type, MemberExpr member, H.HirType? receiver)
+            {
+                (H.MemberToken Token, H.MemberKind Kind, H.HirType Type)? found =
+                    type.FindField(member.Name) is { } field ? (field.Token, H.MemberKind.Field, field.Type)
+                    : type.FindProperty(member.Name) is { } property ? (property.Token, H.MemberKind.Property, property.Type)
+                    : type.FindMethods(member.Name) is [var first, ..] ? (first.Token, H.MemberKind.Method, first.Result) : null;
+                if (found is var (token, kind, memberType) && recorder is not null)
+                    recorder.Add(new RecordedSpan(source, member.NameSpan, RecordedKind.Member) { Member = token, MemberKind = kind, Receiver = receiver, Type = memberType });
+                return found is not null;
             }
         }
 
@@ -1815,6 +1944,7 @@ namespace Antril.Binding
 
         private H.Expr Call(CallExpr call)
         {
+            var wanted = expectedResult;
             if (NameOf(call) is { } nameOf)
                 return nameOf;
             // A function value called: a local, a parameter, a field or property holding one, or any expression of a func type.
@@ -1834,7 +1964,7 @@ namespace Antril.Binding
                     if (candidates.Count == 0 && functions.Count == 0)
                         return Failed("AN2045", $"unknown function `{name.Name}`", name.Span);
                     var all = functions.Count == 0 ? candidates : candidates.Count == 0 ? functions : candidates.Concat(functions.Where(f => !candidates.Contains(f))).ToList();
-                    if (ResolveCall(all, call.Arguments, call.Span, name.Name, m => binder.AncestorArguments(owner.Type, m.Owner), TypeArguments(name.TypeArguments)) is not { } chosen)
+                    if (ResolveCall(all, call.Arguments, call.Span, $"`{name.Name}`", m => binder.AncestorArguments(owner.Type, m.Owner), TypeArguments(name.TypeArguments)) is not { } chosen)
                         return new H.DefaultExpr(ErrorType);
                     if (!CrossesDomain(chosen.Method.Owner, chosen.Method, $"`{name.Name}`", name.Span))
                         return new H.DefaultExpr(ErrorType);
@@ -1872,7 +2002,7 @@ namespace Antril.Binding
                     return new H.CallExpr(Convert(new H.ThisExpr(owner.Type), iface, member.Target.Span), fallback.Method.Token, fallback.TypeArguments, fallback.Arguments, fallback.Result) { NonVirtual = true };
                 }
                 case MemberExpr { NullConditional: true } member:
-                    return ConditionalAccess(member.Target, receiver => MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments)), call.Span);
+                    return ConditionalAccess(member.Target, receiver => OnReceiver(receiver, member), call.Span);
                 case MemberExpr member:
                 {
                     if (member.Target is NameExpr { TypeArguments.Length: 0 } paramName && !IsValueName(paramName.Name) && GenericParamNamed(paramName.Name) is { } param)
@@ -1900,7 +2030,8 @@ namespace Antril.Binding
                     }
                     if (NamespaceOf(member.Target) is { } ns)
                     {
-                        if (!binder.Modules.TryGetValue(ns, out var module) || !module.Methods.TryGetValue(member.Name, out var functions))
+                        var functions = binder.NamespaceFunctions(ns, member.Name);
+                        if (functions.Count == 0)
                             return Failed("AN2051", $"namespace `{ns}` has no function `{member.Name}`", member.NameSpan);
                         if (ResolveCall(functions, call.Arguments, call.Span, $"`{member.Name}`", _ => [], TypeArguments(member.TypeArguments)) is not { } chosenFunction)
                             return new H.DefaultExpr(ErrorType);
@@ -1909,10 +2040,16 @@ namespace Antril.Binding
                         return new H.CallExpr(null, chosenFunction.Method.Token, chosenFunction.TypeArguments, chosenFunction.Arguments, chosenFunction.Result);
                     }
                     var receiver = Expression(member.Target, null);
-                    return MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments));
+                    return OnReceiver(receiver, member);
                 }
             }
-            return Failed("AN2055", "function values come in a later phase of the new compiler", call.Target.Span);
+            return Failed("AN2055", "this is not something to call with type arguments: only a function or a method takes them (`F<i32>(x)`)", call.Target.Span);
+
+            H.Expr OnReceiver(H.Expr receiver, MemberExpr member)
+            {
+                expectedResult = wanted; // Binding the receiver may itself have resolved a call.
+                return MemberCall(receiver, member.Name, call.Arguments, call.Span, member.NameSpan, TypeArguments(member.TypeArguments));
+            }
         }
 
         /// <summary>A call of a function value: its arguments converted to the func type's parameters.</summary>
@@ -2018,8 +2155,10 @@ namespace Antril.Binding
         {
             NameExpr name => !IsValueName(name.Name) && (owner.FindMethods(name.Name).Count > 0 || ModuleFunctions(name.Name).Count > 0),
             MemberExpr member => StaticTarget(member.Target) is { } type ? type.FindMethods(member.Name).Count > 0 && type.FindField(member.Name) is null && type.FindProperty(member.Name) is null
-                : NamespaceOf(member.Target) is null && Expression(member.Target, null) is var receiver && binder.MemberSymbolOf(receiver.Type) is { } symbol
-                    && symbol.FindMethods(member.Name).Count > 0 && symbol.FindField(member.Name) is null && symbol.FindProperty(member.Name) is null,
+                : NamespaceOf(member.Target) is { } ns
+                    ? binder.NamespaceField(ns, member.Name) is null && binder.NamespaceFunctions(ns, member.Name).Count > 0
+                    : Expression(member.Target, null) is var receiver && binder.MemberSymbolOf(receiver.Type) is { } symbol
+                        && symbol.FindMethods(member.Name).Count > 0 && symbol.FindField(member.Name) is null && symbol.FindProperty(member.Name) is null,
             _ => false,
         };
 
@@ -2036,7 +2175,7 @@ namespace Antril.Binding
             {
                 NameExpr => owner.FindMethods(name).Concat(ModuleFunctions(name)),
                 MemberExpr member when StaticTarget(member.Target) is { } type => type.FindMethods(name),
-                MemberExpr member when NamespaceOf(member.Target) is { } ns && binder.Modules.TryGetValue(ns, out var module) && module.Methods.TryGetValue(name, out var functions) => functions,
+                MemberExpr member when NamespaceOf(member.Target) is { } ns => binder.NamespaceFunctions(ns, name),
                 _ => [],
             };
             var found = candidates.Where(m => m.IsStatic && m.GenericCount == 0
@@ -2213,6 +2352,22 @@ namespace Antril.Binding
                     return text;
                 return Failed("AN2053", $"`{symbol.Name}` has no method `{name}`", nameSpan);
             }
+            // The type's own methods come first; when none of them takes the call and an extension has a method of the
+            // name that does, the extension's is called (`type.GetMethod("F", typeof(str))` with an extension's variadic one).
+            if (binder.ExtensionMethodNames.Contains(name) && ExtensionMethods(receiver.Type, name, isStatic: false).Count > 0)
+            {
+                bool Takes(Func<BodyBinder, H.Expr?> call)
+                {
+                    var probe = Probe();
+                    return call(probe) is { } made && !IsError(made.Type) && !probe.bag.HasErrors;
+                }
+                if (!Takes(b => b.ResolveCall(candidates, arguments, span, $"`{name}`", m => binder.AncestorArguments(receiver.Type, m.Owner), typeArguments) is { } own
+                        ? new H.CallExpr(receiver, own.Method.Token, own.TypeArguments, own.Arguments, own.Result) : null)
+                    && (Takes(b => b.ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments))
+                        // An extension's method that this code may not call (it is not `public:`): said, as it is what was meant.
+                        || ExtensionMethods(receiver.Type, name, isStatic: false).All(e => !Reachable(e.Method))))
+                    return ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments)!;
+            }
             if (ResolveCall(candidates, arguments, span, $"`{name}`", m => binder.AncestorArguments(receiver.Type, m.Owner), typeArguments) is not { } chosen)
                 return new H.DefaultExpr(ErrorType);
             if (chosen.Method.IsStatic)
@@ -2282,12 +2437,109 @@ namespace Antril.Binding
         /// <summary>What the call being bound is expected to give (the type of the local it initializes…), for inference.</summary>
         private H.HirType? expectedResult;
 
+        private bool speculative;
+
+        /// <summary>Bind a trial with the same context but its own declarations and diagnostics.</summary>
+        private BodyBinder Probe()
+        {
+            var probe = (BodyBinder)MemberwiseClone();
+            probe.speculative = true;
+            probe.bag = new DiagnosticBag();
+            probe.recorder = null;
+            probe.locals = [.. locals];
+            probe.scopes = [.. scopes.Select(level => new Dictionary<string, int>(level, level.Comparer))];
+            probe.containers = [.. containers];
+            probe.breakables = [.. breakables];
+            probe.localSpans = new(localSpans);
+            probe.localConstants = new(localConstants);
+            probe.contextual = new(contextual, contextual.Comparer);
+            return probe;
+        }
+
+        /// <summary>Choose the ordinary form when applicable, otherwise the longest applicable variadic prefix.</summary>
+        private (IReadOnlyList<MethodSymbol> Candidates, Expr[] Arguments)? Packed(
+            IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, string what,
+            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments, H.HirType? expected)
+        {
+            if (!candidates.Any(c => c.IsVariadic))
+                return null;
+
+            bool Fits(MethodSymbol c) => (explicitArguments is null || explicitArguments.Length == c.GenericCount);
+            bool Takes(MethodSymbol candidate, Expr[] written)
+            {
+                if (!Reachable(candidate))
+                    return false;
+                var probe = Probe();
+                probe.expectedResult = expected;
+                return probe.ResolveCall([candidate], written, span, what, declaring, explicitArguments, allowPacking: false) is not null
+                    && !probe.bag.HasErrors;
+            }
+
+            var ordinary = candidates.Where(c => Fits(c) && c.Parameters.Length == arguments.Length).ToList();
+            var fixedArity = ordinary.Where(c => !c.IsVariadic).ToList();
+            if (fixedArity.Any(c => Takes(c, arguments)))
+                return (fixedArity, arguments);
+
+            var wholeArrays = ordinary.Where(c => c.IsVariadic).ToList();
+            bool wholeArray = wholeArrays.Count > 0 && IsWholeArray(arguments[^1], wholeArrays);
+            if (wholeArray && wholeArrays.Any(c => Takes(c, arguments)))
+                return (wholeArrays, arguments);
+
+            (IReadOnlyList<MethodSymbol>, Expr[])? fallback = null;
+            foreach (var group in candidates.Where(c => c.IsVariadic && Fits(c) && c.Parameters.Length - 1 <= arguments.Length)
+                         .GroupBy(c => c.Parameters.Length - 1).OrderByDescending(g => g.Key))
+            {
+                int own = group.Key;
+                var elements = arguments[own..];
+                var all = elements.Length > 0 ? TextSpan.FromBounds(elements[0].Span.Start, elements[^1].Span.End) : new TextSpan(span.End, 0);
+                Expr[] packed = [.. arguments[..own], new ArrayLiteralExpr(elements, all)];
+                var variadics = group.ToList();
+                if (candidates.Count == 1 && !wholeArray)
+                    return (variadics, packed);
+                var applicable = variadics.Where(c => Takes(c, packed)).ToList();
+                if (applicable.Count > 0)
+                    return (applicable, packed);
+                fallback ??= (variadics, packed);
+            }
+            // Keep the original call when it was written with an array or could not match by arity.
+            return wholeArray || fixedArity.Count > 0 ? null : fallback;
+        }
+
+        /// <summary>Whether the one argument given to a variadic parameter is its array, rather than an element.</summary>
+        private bool IsWholeArray(Expr argument, List<MethodSymbol> variadics)
+        {
+            if (argument is ArrayLiteralExpr or NewArrayExpr or NullLiteral)
+                return true;
+            if (argument is LambdaExpr)
+                return false;
+            var type = Probe().Expression(argument, null).Type;
+            var inner = type is H.NullableType nullable ? nullable.Inner : type;
+            return IsError(type) || inner is H.ArrayType || inner is H.GenericParamType && variadics.All(v => v.Parameters[^1] is H.ArrayType { Element: H.GenericParamType { Owner: H.GenericOwner.Method } });
+        }
+
+        /// <summary>The one array type (or nullable array type) the candidates' parameters at <paramref name="a"/> have, or null.</summary>
+        private static H.HirType? ArrayParameter(H.HirType[][] parameterTypes, int a)
+        {
+            H.HirType? found = null;
+            foreach (var types in parameterTypes)
+            {
+                if ((types[a] is H.NullableType nullable ? nullable.Inner : types[a]) is not H.ArrayType)
+                    continue;
+                if (found is not null && found != types[a])
+                    return null;
+                found = types[a];
+            }
+            return found;
+        }
+
         private Chosen? ResolveCall(IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, string what,
-            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments = null)
+            Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments = null, bool allowPacking = true)
         {
             var expected = expectedResult is { } e && !IsError(e) ? e : null;
             expectedResult = null; // the arguments' own calls do not inherit it
             recorder?.Add(new RecordedCall(source, span, [.. candidates.Select(c => (c, declaring(c)))]));
+            if (allowPacking && Packed(candidates, arguments, span, what, declaring, explicitArguments, expected) is var (variadics, packed))
+                (candidates, arguments) = (variadics, packed);
             var applicable = new List<MethodSymbol>(candidates.Count);
             foreach (var candidate in candidates)
             {
@@ -2329,17 +2581,29 @@ namespace Antril.Binding
             // Arguments are typed by the parameters when every candidate agrees (literals take their types).
             var bound = new H.Expr[arguments.Length];
             var deferred = new List<int>();
+            List<int>? empties = null;
             for (int a = 0; a < arguments.Length; a++)
             {
                 H.HirType? hint = parameterTypes[0][a];
                 for (int c = 1; c < applicable.Count && hint is not null; c++)
                     if (parameterTypes[c][a] != hint)
                         hint = null;
+                // An array literal where only some candidates take an array (`GetMethod(name, [])` beside
+                // `GetMethod(name, flags)`): typed by those, when they agree.
+                if (hint is null && arguments[a] is ArrayLiteralExpr { Elements.Length: > 0 })
+                    hint = ArrayParameter(parameterTypes, a);
                 if (hint is not null && HasMethodParameter(hint))
                     hint = null;
                 if (hint is null && (arguments[a] is LambdaExpr || arguments[a] is NameExpr or MemberExpr && parameterTypes.Any(types => FunctionOf(types[a]) is not null) && IsMethodGroup(arguments[a])))
                 {
                     deferred.Add(a);
+                    continue;
+                }
+                // An empty array for a generic method's parameter (`First(0)` of `First<T>(T x, variadic T[] rest)`): typed
+                // once the other arguments say what the type parameters are.
+                if (hint is null && arguments[a] is ArrayLiteralExpr { Elements.Length: 0 })
+                {
+                    (empties ??= []).Add(a);
                     continue;
                 }
                 bound[a] = Expression(arguments[a], hint);
@@ -2386,7 +2650,8 @@ namespace Antril.Binding
                 }
                 var inferred = new H.HirType?[candidate.GenericCount];
                 for (int a = 0; a < bound.Length; a++)
-                    Infer(parameterTypes[c][a], bound[a].Type, inferred);
+                    if (bound[a] is { } known)
+                        Infer(parameterTypes[c][a], known.Type, inferred);
                 if (inferred.Any(i => i is null) && expected is not null)
                     Infer(candidate.Result.Substitute(declared[c], null), expected, inferred); // `Bag b = MakeIt(3)`: T from what is expected
                 if (inferred.Any(i => i is null))
@@ -2397,6 +2662,36 @@ namespace Antril.Binding
                 methodArguments[c] = [.. inferred.Select(i => i!)];
                 parameterTypes[c] = [.. parameterTypes[c].Select(p => p.Substitute([], methodArguments[c]))];
             }
+            // The empty literal takes its type from each candidate after argument and result inference.
+            // Keep the trial expressions separate so one candidate cannot supply an array type to its competitors.
+            H.Expr?[][]? emptyTrials = null;
+            if (empties is not null)
+            {
+                emptyTrials = new H.Expr?[applicable.Count][];
+                for (int c = 0; c < applicable.Count; c++)
+                {
+                    emptyTrials[c] = new H.Expr?[bound.Length];
+                    if (methodArguments[c] is null)
+                        continue;
+                    foreach (int a in empties)
+                    {
+                        if (parameterTypes[c][a] is not (H.ArrayType or H.NullableType { Inner: H.ArrayType }))
+                            continue;
+                        var probe = Probe();
+                        var trial = probe.Expression(arguments[a], parameterTypes[c][a]);
+                        if (!probe.bag.HasErrors && !IsError(trial.Type))
+                            emptyTrials[c][a] = trial;
+                    }
+                }
+                foreach (int a in empties)
+                {
+                    if (emptyTrials.All(trials => trials[a] is null))
+                    {
+                        Expression(arguments[a], null); // AN2024: no candidate supplied an element type.
+                        return null;
+                    }
+                }
+            }
             int best = -1;
             int bestCost = int.MaxValue;
             bool tie = false;
@@ -2406,7 +2701,10 @@ namespace Antril.Binding
                     continue;
                 int total = 0;
                 for (int a = 0; a < bound.Length && total != int.MaxValue; a++)
-                    total = Cost(bound[a], parameterTypes[c][a]) is { } cost ? total + cost : int.MaxValue;
+                {
+                    var value = bound[a] ?? emptyTrials?[c][a];
+                    total = value is not null && Cost(value, parameterTypes[c][a]) is { } cost ? total + cost : int.MaxValue;
+                }
                 if (total < bestCost)
                 {
                     best = c;
@@ -2429,21 +2727,22 @@ namespace Antril.Binding
                 }
             }
             // An argument that is already an error says why: no second error about the call.
-            if ((best < 0 || bestCost == int.MaxValue || tie) && bound.Any(b => IsError(b.Type)))
+            if ((best < 0 || bestCost == int.MaxValue || tie) && bound.Any(b => b is not null && IsError(b.Type)))
                 return null;
             if (best < 0 || bestCost == int.MaxValue)
             {
                 if (applicable.Count == 1 && methodArguments[0] is not null)
                 {
+                    BindEmpties(0);
                     // Report each argument that does not fit.
                     var only = applicable[0];
                     return new Chosen(only, [.. bound.Select((b, a) => Convert(b, parameterTypes[0][a], arguments[a].Span))],
                         [.. declared[0], .. methodArguments[0]], only.Result.Substitute(declared[0], methodArguments[0]));
                 }
                 if (applicable.Count == 1)
-                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
+                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
-                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => Show(b.Type)))})", span);
+                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})", span);
                 return null;
             }
             if (tie)
@@ -2451,12 +2750,20 @@ namespace Antril.Binding
                 Error("AN2058", $"the call to {what} is ambiguous: say the argument types (with casts)", span);
                 return null;
             }
+            BindEmpties(best);
             var chosen = applicable[best];
             CheckConstraints(chosen.Definition.Generics, methodArguments[best], declared[best], methodArguments[best], span);
             var converted = new H.Expr[bound.Length];
             for (int a = 0; a < bound.Length; a++)
                 converted[a] = Convert(bound[a], parameterTypes[best][a], arguments[a].Span);
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
+
+            void BindEmpties(int candidate)
+            {
+                if (empties is not null)
+                    foreach (int a in empties)
+                        bound[a] = Expression(arguments[a], parameterTypes[candidate][a]);
+            }
         }
 
         private static bool HasMethodParameter(H.HirType type) => type switch
@@ -2497,6 +2804,13 @@ namespace Antril.Binding
                     return;
                 case H.ArrayType p when argument is H.ArrayType aa:
                     Infer(p.Element, aa.Element, inferred, owner);
+                    return;
+                // `&T` from `&v`, `T*` from a pointer: T is what they point to.
+                case H.ReferenceType p when argument is H.ReferenceType ra:
+                    Infer(p.Target, ra.Target, inferred, owner);
+                    return;
+                case H.PointerType p when argument is H.PointerType pa:
+                    Infer(p.Target, pa.Target, inferred, owner);
                     return;
                 case H.NullableType p:
                     Infer(p.Inner, argument is H.NullableType na ? na.Inner : argument, inferred, owner);
@@ -2578,6 +2892,19 @@ namespace Antril.Binding
                     var wanted = constructor.Select(t => t.Substitute(typeArguments, methodArguments)).ToArray();
                     if (!IsError(arguments[g]) && !HasConstructor(arguments[g], wanted))
                         Error("AN2127", $"`{Show(arguments[g])}` has no constructor taking ({string.Join(", ", wanted.Select(Show))}) (the constraint of `{generics[g].Name}`)", span);
+                }
+                // `T : op ~(T) : T`: the operator, when the operands are primitives (whose operators the language has).
+                foreach (var op in generics[g].Operators)
+                {
+                    if (IsError(arguments[g]))
+                        break;
+                    var operands = op.Operands.Select(o => o.Substitute(typeArguments, methodArguments)).ToArray();
+                    var result = op.Result.Substitute(typeArguments, methodArguments);
+                    if (operands.All(o => o is H.PrimitiveType) && result is H.PrimitiveType && !binder.HasOperator(new H.OperatorRequirement(op.Symbol, operands, result)))
+                    {
+                        string symbol = op.Symbol.EndsWith(Binder.PostfixSuffix, StringComparison.Ordinal) ? op.Symbol[..^Binder.PostfixSuffix.Length] : op.Symbol;
+                        Error("AN2154", $"`{Show(arguments[g])}` has no `op {symbol}({string.Join(", ", operands.Select(Show))}) : {Show(result)}` (the constraint of `{generics[g].Name}`)", span);
+                    }
                 }
                 if (generics[g].FixedSize > 0 && !IsError(arguments[g]) && binder.SizeOf(arguments[g], OwnGeneric) != generics[g].FixedSize)
                     Error("AN2126", $"`{Show(arguments[g])}` is {(binder.SizeOf(arguments[g], OwnGeneric) is { } size ? size + " bytes" : "not of a fixed size")}, not {generics[g].FixedSize} (the constraint of `{generics[g].Name}`)", span);
@@ -2718,8 +3045,19 @@ namespace Antril.Binding
         /// <summary>`any` (the root class).</summary>
         private bool IsAny(H.HirType type) => binder.ObjectSymbol is { } root && type == root.Type;
 
-        /// <summary>A function value or a pointer: an `any` holds one in a <c>System.Boxed&lt;T&gt;</c>.</summary>
-        private static bool Opaque(H.HirType type) => type is H.FuncType or H.PointerType or H.NativeFuncType;
+        /// <summary>
+        /// Neither an object nor a value with a box of its own (an array, a function value, a pointer): an `any` holds one in
+        /// a <c>System.Boxed&lt;T&gt;</c>.
+        /// </summary>
+        private static bool Opaque(H.HirType type) => type is H.FuncType or H.PointerType or H.NativeFuncType or H.ArrayType or H.InlineArrayType;
+
+        /// <summary>
+        /// A nullable that is not an object's (<c>i32?</c>, <c>i32[]?</c>, <c>T?</c>) as an <c>any?</c>: null stays null,
+        /// a value is boxed. Null when the value is not one or cannot be an <c>any</c>.
+        /// </summary>
+        private int? NullableToAnyCost(H.HirType from, H.HirType target) =>
+            from is H.NullableType { Inner: var held } && target is H.NullableType { Inner: var anyTarget } && IsAny(anyTarget)
+            && !IsReference(held) && (IsValueType(held) || Opaque(held) || held is H.GenericParamType) ? (IsValueType(held) ? 9 : 3) * Unit : null;
 
         private TypeSymbol? BoxedSymbol() => binder.Types.GetValueOrDefault("System.Boxed") is { GenericCount: 1 } boxed ? boxed : null;
 
@@ -2822,6 +3160,8 @@ namespace Antril.Binding
                     operand = Convert(operand, H.HirType.Bool, unary.Operand.Span);
                     return new H.UnaryExpr(H.UnaryOp.Not, operand, H.HirType.Bool);
                 }
+                case UnaryOperator.NotNull:
+                    return NotNull(unary, expected);
                 case UnaryOperator.Complement:
                 {
                     var operand = Expression(unary.Operand, expected);
@@ -3115,7 +3455,7 @@ namespace Antril.Binding
             return new H.AssignExpr(target, assigned, target.Type);
         }
 
-        private static string Symbol(BinaryOperator op) => op switch
+        internal static string Symbol(BinaryOperator op) => op switch
         {
             BinaryOperator.Add => "+", BinaryOperator.Subtract => "-", BinaryOperator.Multiply => "*", BinaryOperator.Divide => "/",
             BinaryOperator.Remainder => "%", BinaryOperator.And => "&", BinaryOperator.Or => "|", BinaryOperator.Xor => "^",
@@ -3154,9 +3494,17 @@ namespace Antril.Binding
         /// terms deepest) is bound from its first term up in a loop, not by recursion per term, so a chain of a hundred
         /// thousand terms binds as well as one of three.
         /// </summary>
+        internal const int MaxChain = 6000;
+
         private H.Expr Binary(BinaryExpr binary, H.HirType? expected)
         {
             if (binary.Left is not BinaryExpr { Operator: not BinaryOperator.Coalesce } || binary.Operator == BinaryOperator.Coalesce)
+                return BinaryOf(binary, expected, null);
+            // A chain as people write them (`a * b + c`) is bound term by term, with nothing set aside for it.
+            int terms = 0;
+            for (Expr deeper = binary.Left; terms <= 32 && deeper is BinaryExpr { Operator: not BinaryOperator.Coalesce } inner; deeper = inner.Left)
+                terms++;
+            if (terms <= 32)
                 return BinaryOf(binary, expected, null);
             // Each node of the chain and the type its left side is bound with (what the node's own left operand expects).
             var chain = new List<(BinaryExpr Node, H.HirType? Expected)>();
@@ -3167,6 +3515,13 @@ namespace Antril.Binding
                 chain.Add((node, wanted));
                 wanted = node.Operator is BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr ? H.HirType.Bool : Comparison(node.Operator) ? null : wanted;
                 at = node.Left;
+            }
+            // What the chain becomes nests as deep as it is long, and what reads it later (the checks, the library's
+            // file, the lowering) goes down it: a chain no person writes is refused here, where its place is known.
+            if (chain.Count > MaxChain)
+            {
+                Expression(at, wanted);
+                return Failed("AN2146", $"the expression has more than {MaxChain} terms in a row: split it", binary.Span);
             }
             var left = Expression(at, wanted);
             for (int i = chain.Count - 1; i >= 0; i--)
@@ -3200,6 +3555,9 @@ namespace Antril.Binding
             if (IsError(left.Type) || IsError(right.Type))
                 return new H.DefaultExpr(comparison ? H.HirType.Bool : ErrorType);
 
+            // A pointer with a string is no arithmetic: said as the join it was meant to be (a pointer has no text).
+            if ((left.Type is H.PointerType || right.Type is H.PointerType) && op == BinaryOperator.Add && (left.Type == binder.StringType || right.Type == binder.StringType))
+                return Failed("AN2097", $"a `{Show(left.Type is H.PointerType ? left.Type : right.Type)}` has no `ToString()` to join to a string: cast it to a number (`(u64)p`)", binary.Span);
             if (left.Type is H.PointerType || right.Type is H.PointerType)
                 return PointerArithmetic(op, left, right, binary.Span);
             if ((left.Type is H.GenericParamType || right.Type is H.GenericParamType) && RequiredBinary(op, left, right) is { } required)
@@ -3262,6 +3620,20 @@ namespace Antril.Binding
                 return Failed("AN2078", $"`{Symbol(op)}` works on numbers, not `{Show(type)}`", binary.Span);
             return new H.BinaryExpr(Hir(op), a, b, type);
         }
+
+        /// <summary>
+        /// Whether a cast's operand is computed (an operator, a choice between values): it is, in its own type, and what it
+        /// gives is converted (`(i64)(a + b)` adds two i32 as i32, as a constant's does). A literal, signed or not, is not
+        /// (`(u8)-1`, `(i64)3000000000`): it takes the cast's type.
+        /// </summary>
+        private static bool Computes(Expr operand) => operand switch
+        {
+            UnaryExpr { Operator: UnaryOperator.Negate, Operand: IntegerLiteral or FloatLiteral } => false,
+            UnaryExpr { Operator: UnaryOperator.Negate or UnaryOperator.Complement } or BinaryExpr
+                or ConditionalExpr or SwitchExpr => true,
+            CheckedExpr inner => Computes(inner.Value),
+            _ => false,
+        };
 
         private static bool Literal(H.Expr e) => e is H.LiteralExpr { Value: H.IntegerConstant or H.FloatConstant };
 
@@ -3599,6 +3971,9 @@ namespace Antril.Binding
                         return either;
                 }
             }
+            // `x!` of a nullable, in a program that declares a `right op !` of its own for other types.
+            if (form == OperatorForm.Postfix && custom.Symbol == "!" && operands[0].Type is H.NullableType)
+                return NotNull(operands[0], custom.Operands[0], custom.Span);
             string where = form == OperatorForm.Postfix ? "right " : form == OperatorForm.Prefix ? "left " : "";
             return Failed("AN2123", $"no type of the operands declares `{where}op {custom.Symbol}` for ({string.Join(", ", operands.Select(o => Show(o.Type)))})", custom.Span);
         }
@@ -3788,6 +4163,18 @@ namespace Antril.Binding
                 {
                     if (value.Type == type)
                         return value;
+                    // A nullable (`"n = " + count?.Length`): its value's text, or nothing when it is null.
+                    if (value.Type is H.NullableType { Inner: var inner })
+                    {
+                        int held = Declare($"$text{locals.Count}", value.Type, default);
+                        var local = new H.LocalExpr(held, value.Type);
+                        var shown = AsText(new H.ConvertExpr(local, H.ConversionKind.Unwrap, inner));
+                        if (IsError(shown.Type))
+                            return shown;
+                        var isNull = new H.BinaryExpr(H.BinaryOp.Equal, local, new H.LiteralExpr(new H.NullConstant(), value.Type), H.HirType.Bool);
+                        return new H.BlockExpr([new H.LocalStmt(held, value)],
+                            new H.ConditionalExpr(isNull, new H.LiteralExpr(new H.StringConstant(""), type), shown, type), type);
+                    }
                     if (binder.MemberSymbolOf(value.Type) is { } symbol && BoundCall(value, symbol, "ToString", []) is { } converted && converted.Type == type)
                         return converted;
                     // A type parameter: its ToString() through what it is constrained by (as `t.ToString()`), when it has one.
@@ -3973,6 +4360,8 @@ namespace Antril.Binding
             // A value to a nullable of a wider value (`i64? x = 3`): widened, then wrapped.
             if (target is H.NullableType { Inner: var valueInner } && from is not H.NullableType && valueInner != from && !IsReference(valueInner))
                 return Cost(value, valueInner) is int widening ? widening + Unit : null;
+            if (NullableToAnyCost(from, target) is int nullableToAny)
+                return nullableToAny;
             var fromInner = from is H.NullableType fn ? fn.Inner : from;
             var targetInner = target is H.NullableType tn ? tn.Inner : target;
             if (from is H.NullableType && target is not H.NullableType)
@@ -4055,6 +4444,15 @@ namespace Antril.Binding
                 var asAny = new H.ConvertExpr(held, H.ConversionKind.Upcast, binder.ObjectSymbol!.Type);
                 return target is H.NullableType ? new H.ConvertExpr(asAny, H.ConversionKind.Wrap, target) : asAny;
             }
+            if (NullableToAnyCost(from, target) is not null && from is H.NullableType { Inner: var heldInner })
+            {
+                int spilled = Declare($"$any{locals.Count}", from, default);
+                var local = new H.LocalExpr(spilled, from);
+                var isNull = new H.BinaryExpr(H.BinaryOp.Equal, local, new H.LiteralExpr(new H.NullConstant(), from), H.HirType.Bool);
+                var boxedValue = Convert(new H.ConvertExpr(local, H.ConversionKind.Unwrap, heldInner), target, span);
+                return new H.BlockExpr([new H.LocalStmt(spilled, value)],
+                    new H.ConditionalExpr(isNull, new H.LiteralExpr(new H.NullConstant(), target), boxedValue, target), target);
+            }
             if (Cost(value, target) is not null)
             {
                 if (from is H.PrimitiveType && target is H.PrimitiveType || NumericParam(from) is not null || NumericParam(target) is not null)
@@ -4092,13 +4490,10 @@ namespace Antril.Binding
                 var fromInner = from is H.NullableType fn ? fn.Inner : from;
                 var targetInner = target is H.NullableType tn ? tn.Inner : target;
                 // An `any` back to the function value or pointer it holds: `(func<i32> : i32)boxed` (checked, as any downcast).
-                if (IsAny(fromInner) && Opaque(target) && BoxedSymbol() is { } boxes)
+                if (IsAny(fromInner) && Opaque(target) && BoxedSymbol() is not null)
                 {
                     var unwrapped = from is H.NullableType ? new H.ConvertExpr(value, H.ConversionKind.Unwrap, fromInner) : value;
-                    var boxType = new H.NamedType(boxes.Token, [target]);
-                    var box = new H.ConvertExpr(unwrapped, H.ConversionKind.Downcast, boxType);
-                    var field = boxes.FindField("Value")!;
-                    return new H.FieldExpr(box, field.Token, target, [target]);
+                    return new H.ConvertExpr(unwrapped, H.ConversionKind.Unbox, target);
                 }
                 // From `any` or an interface: to another object type (checked), or to a value (unboxed, checked).
                 if ((IsInterface(fromInner) || IsAny(fromInner)) && target is H.GenericParamType)
@@ -4247,6 +4642,23 @@ namespace Antril.Binding
 
         private H.Pattern Pattern(Pattern pattern, H.HirType type)
         {
+            // A pattern of thousands of alternatives (`1 or 2 or …`) nests as deep as it is long.
+            if (patternDepth >= Syntax.Parser.MaxNesting)
+            {
+                Error("AN2146", $"the pattern is nested too deeply (more than {Syntax.Parser.MaxNesting} levels): split it", pattern.Span);
+                return new H.DiscardPattern();
+            }
+            patternDepth++;
+            var bound = PatternCore(pattern, type);
+            patternDepth--;
+            return bound;
+        }
+
+        /// <summary>How many patterns are being bound, one inside another (see <see cref="Pattern"/>).</summary>
+        private int patternDepth;
+
+        private H.Pattern PatternCore(Pattern pattern, H.HirType type)
+        {
             switch (pattern)
             {
                 case DiscardPattern:
@@ -4279,7 +4691,12 @@ namespace Antril.Binding
                 case RelationalPattern relational:
                 {
                     if (!IsNumeric(type) && !IsError(type) && binder.SymbolOf(type) is not { IsEnum: true })
-                        Error("AN2086", $"`{Symbol(relational.Operator)}` compares numbers, not a `{Show(type)}`", relational.Span);
+                    {
+                        // The one mistake: what it compares with is not looked at as a constant of that type.
+                        Error("AN2086", $"`{Symbol(relational.Operator)}` compares numbers, not a `{Show(type)}`"
+                            + (IsAny(type) || type is H.NullableType ? " (test its type first: `x is i32 n && n > 0`)" : ""), relational.Span);
+                        return new H.DiscardPattern();
+                    }
                     return new H.RelationalPattern(Hir(relational.Operator), PatternConstant(relational.Value, type));
                 }
                 case RangePattern range:
@@ -4306,6 +4723,9 @@ namespace Antril.Binding
             var u64 = H.HirType.Of(H.Primitive.U64);
             switch (kind)
             {
+                case SyntheticBody.TypeName:
+                    yield return new H.ReturnStmt(new H.LiteralExpr(new H.StringConstant(owner.FullName), binder.StringType!));
+                    break;
                 case SyntheticBody.Equals:
                     yield return new H.ReturnStmt(RecordEquality(BinaryOperator.Equal, self, new H.ParamExpr(0, owner.Type), owner, span));
                     break;
@@ -4543,20 +4963,20 @@ namespace Antril.Binding
             return type is H.GenericParamType ? RecordsCall("TextOf", type, [value], str) : null;
         }
 
-        /// <summary>A call of <c>System.Records.Name&lt;T&gt;(…)</c> on values of a type parameter <paramref name="type"/>.</summary>
+        /// <summary>A call of <c>System.Runtime.Records.Name&lt;T&gt;(…)</c> on values of a type parameter <paramref name="type"/>.</summary>
         private H.Expr? RecordsCall(string name, H.HirType type, H.Expr[] arguments, H.HirType result)
         {
-            if (binder.Types.GetValueOrDefault("System.Records") is not { } records)
+            if (binder.Types.GetValueOrDefault("System.Runtime.Records") is not { } records)
                 return null;
             var method = records.FindMethods(name).FirstOrDefault(m => m.IsStatic && m.GenericCount == 1 && m.Parameters.Length == arguments.Length
                 && m.Parameters.All(p => p is H.GenericParamType));
             return method is null ? null : new H.CallExpr(null, method.Token, [type], arguments, result);
         }
 
-        /// <summary>A call of <c>System.Records.Name&lt;T&gt;(…)</c> (the helpers over arrays), by the arguments' shapes.</summary>
+        /// <summary>A call of <c>System.Runtime.Records.Name&lt;T&gt;(…)</c> (the helpers over arrays), by the arguments' shapes.</summary>
         private H.Expr? RecordsCall(string name, H.HirType[] typeArguments, H.Expr[] arguments, H.HirType result)
         {
-            if (binder.Types.GetValueOrDefault("System.Records") is not { } records)
+            if (binder.Types.GetValueOrDefault("System.Runtime.Records") is not { } records)
                 return null;
             var method = records.FindMethods(name).FirstOrDefault(m => m.IsStatic && m.GenericCount == typeArguments.Length && m.Parameters.Length == arguments.Length
                 && m.Parameters.All(p => p is H.ArrayType));
@@ -4708,7 +5128,8 @@ namespace Antril.Binding
             // Objects and interfaces: tested at run time (an object of any class may implement an interface); an `any` or an
             // interface may hold a boxed value.
             if (IsReference(valueInner) && (IsInterface(inner) || IsReference(inner) && IsInterface(valueInner))
-                || (IsInterface(valueInner) || IsAny(valueInner)) && IsValueType(inner))
+                || (IsInterface(valueInner) || IsAny(valueInner)) && IsValueType(inner)
+                || IsAny(valueInner) && Opaque(inner) && BoxedSymbol() is not null)
                 return new H.TypePattern(inner);
             if (inner == valueInner)
                 return type is H.NullableType ? new H.NotPattern(new H.ConstantPattern(new H.NullConstant())) : new H.DiscardPattern();
@@ -4724,6 +5145,9 @@ namespace Antril.Binding
             int before = bag.Count;
             if (binder.Constant(expression, type, scope, bag, within) is { } constant)
                 return constant;
+            // A name that is nothing (`x is Nope`): said as the unknown name it is.
+            if (bag.Count == before && expression is NameExpr or MemberExpr)
+                Expression(expression, null);
             if (bag.Count == before)
                 Error("AN2090", $"a pattern compares with a constant `{Show(type)}`", expression.Span);
             return new H.BoolConstant(false);

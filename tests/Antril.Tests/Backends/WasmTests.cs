@@ -17,7 +17,7 @@ public sealed class WasmTests : CheckedTest
 {
     /// <summary>
     /// Cases that do not apply to WebAssembly: real threads (a thread here runs at once, to the end), processes and sockets
-    /// (no such thing in a WebAssembly module) and native memory (System.Exchange packets).
+    /// (no such thing in a WebAssembly module) and native memory (System.Runtime.Exchange packets).
     /// </summary>
     private static readonly HashSet<string> Skipped = ["Threads", "Syncs", "Parallels", "NestedParallels", "TaskRuns", "DelayWhileYielding", "SyncDisposes", "PoolWakesScheduler", "UnseekableStreams", "Processes", "Network", "Exchange"];
 

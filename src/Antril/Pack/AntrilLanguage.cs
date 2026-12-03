@@ -87,7 +87,16 @@ namespace Antril.Pack
         private HirAssembly Assembly(JsonNode? reference)
         {
             if (reference?["data"]?.GetValue<string>() is { } data)
-                return LvaFormat.Read(Convert.FromBase64String(data));
+            {
+                try
+                {
+                    return LvaFormat.Read(Convert.FromBase64String(data));
+                }
+                catch (Exception e) when (e is HirFormatException or FormatException)
+                {
+                    throw new LanguageException($"cannot read an assembly: {e.Message}");
+                }
+            }
             string path = reference?["path"]?.GetValue<string>() ?? throw new LanguageException("antril: an assembly needs `path` or `data`");
             var info = new FileInfo(path);
             if (!info.Exists)
@@ -95,7 +104,15 @@ namespace Antril.Pack
             string stamp = $"{info.LastWriteTimeUtc.Ticks}:{info.Length}";
             if (loaded.TryGetValue(path, out var cached) && cached.Stamp == stamp)
                 return cached.Assembly;
-            var assembly = LvaFormat.Load(path);
+            HirAssembly assembly;
+            try
+            {
+                assembly = LvaFormat.Load(path);
+            }
+            catch (HirFormatException e)
+            {
+                throw new LanguageException($"cannot read {path}: {e.Message}");
+            }
             loaded[path] = (stamp, assembly);
             return assembly;
         }
@@ -198,7 +215,9 @@ namespace Antril.Pack
                 var type = definition.Name == "$Module"
                     ? catalog.Find(assembly.Name, definition.Namespace, definition.Name, definition.Generics.Count)
                     : catalog.Find(fullName);
-                if (type is null)
+                // Without the non-public ones, a type other assemblies do not see is not written (a namespace's functions
+                // and fields are chosen one by one).
+                if (type is null || !nonPublic && !type.IsModule && type.Access != Access.Public)
                     continue;
                 string file = fileOf is not null && fileOf.TryGetValue(fullName, out var placed) ? placed : defaultFile;
                 if (!parts.TryGetValue(file, out var part))
@@ -655,9 +674,13 @@ namespace Antril.Pack
         private JsonNode WorkspaceSymbols(string query)
         {
             var result = new JsonArray();
-            if (AnyCatalog() is not { } catalog || query.Length == 0)
+            var analysis = analyses.Values.FirstOrDefault();
+            var catalog = analysis?.Catalog ?? (lastWorkspace is { } ws ? HirCatalog.Create(ws.References) : null);
+            if (catalog is null || query.Length == 0)
                 return result;
-            foreach (var hit in catalog.Search(query, 100))
+            // The program's own names whatever their access (most are internal); a library's, the public ones.
+            foreach (var hit in catalog.Search(query, 400, nonPublic: true).Where(h => (analysis is not null && h.Type.Assembly.Index == 0)
+                || h.Type.Access == Access.Public && h.Member is not { Access: not (Access.Public or Access.Inherited) }).Take(100))
             {
                 var spot = hit.Member?.Location ?? hit.Type.Location;
                 var entry = new JsonObject

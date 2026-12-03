@@ -6,6 +6,7 @@ public sealed class QuoteTranslationTests : CheckedTest
 {
     private const string Library = """
         import System;
+        import System.Runtime.Quoting;
 
         public class Box { public: i32 Size; new(i32 Size); }
 

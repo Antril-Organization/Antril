@@ -354,7 +354,7 @@ namespace Antril.Services
                 Modifiers(text, member);
             string Params() => string.Join(", ", parameters.Select(p =>
                 string.Concat(p.Attributes.Select(a => Attribute(member.Type, a, imports) + " "))
-                + (p.Flags.HasFlag(H.ParameterFlags.Params) ? "params " : "") + $"{Type(p.Type, catalog, names, imports)} {Mark(p.Name, SemanticKind.Parameter, SemanticModifiers.Declaration)}"
+                + (p.Flags.HasFlag(H.ParameterFlags.Params) ? "variadic " : "") + $"{Type(p.Type, catalog, names, imports)} {Mark(p.Name, SemanticKind.Parameter, SemanticModifiers.Declaration)}"
                 + (p.Default is { } d ? " = " + Constant(d, member.Type, names, imports) : "")));
             switch (member.Kind)
             {
@@ -451,7 +451,7 @@ namespace Antril.Services
                     text.Append("override ");
                 else if ((method.Flags & H.MethodFlags.Virtual) != 0 && !implicitVirtual)
                     text.Append("virtual ");
-                if ((method.Flags & H.MethodFlags.Async) != 0)
+                if ((method.Flags & H.MethodFlags.Async) != 0 || Resumable(member) is (_, true))
                     text.Append("async ");
                 if ((method.Flags & H.MethodFlags.Unsafe) != 0)
                     text.Append("unsafe ");
@@ -469,6 +469,33 @@ namespace Antril.Services
             }
         }
 
+        /// <summary>
+        /// The body a function with <c>yield</c> or an async function was written with, and whether it is async: the
+        /// compiler keeps it as the <c>$Step()</c> of the class the function makes (<c>Owner.F$iterator{n}</c>,
+        /// <c>Owner.F$async{n}</c>), and the function's own body only makes that object. Null for any other method.
+        /// </summary>
+        internal static (H.HirBody Body, bool Async)? Resumable(CatalogMember member)
+        {
+            if (member.Method?.Body is not { } body)
+                return null;
+            var made = body.Block.Statements switch
+            {
+                [H.ReturnStmt { Value: H.ConvertExpr { Value: H.NewExpr n } }] => n,
+                [H.LocalStmt { Value: H.NewExpr n }, H.ExprStmt, H.ReturnStmt] => n,
+                _ => null,
+            };
+            var types = member.Type.Assembly.Hir.Types;
+            if (made?.Type is not H.NamedType { Type.IsDefinition: true } frame || frame.Type.Index >= types.Count)
+                return null;
+            var generated = types[frame.Type.Index];
+            if ((generated.Flags & H.TypeFlags.Generated) == 0)
+                return null;
+            bool async = generated.Name.Contains("$async", StringComparison.Ordinal);
+            if (!async && !generated.Name.Contains("$iterator", StringComparison.Ordinal))
+                return null;
+            return generated.Methods.FirstOrDefault(m => m.Name == "$Step")?.Body is { } step ? (step, async) : null;
+        }
+
         // ── Decompiling ────────────────────────────────────
 
         public override string Decompile(CatalogType type, DecompileOptions? options = null)
@@ -476,7 +503,9 @@ namespace Antril.Services
             options ??= DecompileOptions.Default;
             var imports = new SortedSet<string>(StringComparer.Ordinal);
             var body = new StringBuilder();
-            const string indent = "\t";
+            // What is in no namespace is written at the top of the file, as it was: a block would put it in one.
+            bool global = type.Namespace.Length == 0;
+            string indent = global ? "" : "\t";
             if (type.IsModule)
             {
                 foreach (var member in type.Declared)
@@ -498,14 +527,16 @@ namespace Antril.Services
                 }
             }
             var text = new StringBuilder();
-            text.Append("// ").Append(type.IsModule ? $"{type.Namespace}: functions and fields" : type.FullName)
+            text.Append("// ").Append(!type.IsModule ? type.FullName : global ? "functions and fields" : $"{type.Namespace}: functions and fields")
                 .Append(" — ").Append(type.Assembly.Name).Append(" (decompiled from Larva HIR)\n\n");
             imports.Remove(type.Namespace);
             foreach (var ns in imports)
                 text.Append("import ").Append(Mark(ns, SemanticKind.Namespace)).Append(";\n");
             if (imports.Count > 0)
                 text.Append('\n');
-            text.Append("into namespace ").Append(Mark(type.Namespace.Length == 0 ? "Global" : type.Namespace, SemanticKind.Namespace, SemanticModifiers.Declaration)).Append("\n{\n");
+            if (global)
+                return text.Append(body).ToString();
+            text.Append("into namespace ").Append(Mark(type.Namespace, SemanticKind.Namespace, SemanticModifiers.Declaration)).Append("\n{\n");
             text.Append(body);
             text.Append("}\n");
             return text.ToString();
@@ -650,6 +681,9 @@ namespace Antril.Services
                         text.Append(";\n");
                         return;
                     }
+                    // A function with `yield` or an async one: the body it was written with, not the object it makes.
+                    if (Resumable(member) is var (written, _))
+                        body = written;
                     var printer = new BodyPrinter(this, member.Type, member, body, imports);
                     var block = body.Block;
                     if (member.Kind == CatalogMemberKind.Constructor && FixedLength(member) is { } length)

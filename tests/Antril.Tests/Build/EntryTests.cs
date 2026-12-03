@@ -97,6 +97,7 @@ public sealed class EntryTests : CheckedTest
         string root = TestEnvironment.TempFolder("entry-gc");
         File.WriteAllText(Path.Combine(root, "Main.ant"), """
             import System;
+            import System.Runtime;
             import System.Runtime.InteropServices;
 
             into namespace T
@@ -162,8 +163,8 @@ public sealed class EntryTests : CheckedTest
 
         foreach (var (collector, message) in new[]
         {
-            ("T.Node", "is not a class that implements System.IGarbageCollector"),
-            ("T.Missing", "no class `T.Missing`"),
+            ("T.Node", "QN145: `gc.collector`: `T.Node` does not implement `System.Runtime.IGarbageCollector`"),
+            ("T.Missing", "QN144: `gc.collector`: the program has no type `T.Missing`"),
         })
         {
             File.WriteAllText(Path.Combine(root, "project.queen"), Project(collector));

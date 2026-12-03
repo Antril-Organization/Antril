@@ -118,13 +118,13 @@ public sealed class ServicesTests : CheckedTest
     private void Catalog(H.HirAssembly core)
     {
         var catalog = HirCatalog.Create(core);
-        Check("namespaces", catalog.Namespaces.SequenceEqual(["System", "System.Diagnostics", "System.IO", "System.Net", "System.Reactive", "System.Reflection", "System.Runtime", "System.Runtime.InteropServices", "System.Text", "System.Threading", "System.Threading.Tasks"]), string.Join(", ", catalog.Namespaces));
+        Check("namespaces", catalog.Namespaces.SequenceEqual(["System", "System.Collections", "System.Collections.Concurrent", "System.Diagnostics", "System.IO", "System.Net", "System.Reactive", "System.Reflection", "System.Resources", "System.Runtime", "System.Runtime.InteropServices", "System.Runtime.Quoting", "System.Text", "System.Threading", "System.Threading.Tasks"]), string.Join(", ", catalog.Namespaces));
         Check("types of System.IO", catalog.TypesIn("System.IO").Select(t => t.Name).SequenceEqual(["BinaryReader", "BinaryWriter", "BufferedStream", "Directory", "EndOfStreamError", "File", "FileAccess", "FileMode",
             "FileStream", "HandleStream", "IOError", "MemoryStream", "Path", "SeekOrigin", "Stream", "StreamReader", "StreamWriter",
             "StringReader", "StringWriter", "TextReader", "TextWriter"]),
             string.Join(", ", catalog.TypesIn("System.IO").Select(t => t.Name)));
-        var list = catalog.Find("System.List");
-        Check("Find(\"System.List\") and List`1", list is { Arity: 1 } && catalog.Find("List`1") == list && catalog.Find("System.List<T>") == list);
+        var list = catalog.Find("System.Collections.List");
+        Check("Find(\"System.Collections.List\") and List`1", list is { Arity: 1 } && catalog.Find("List`1") == list && catalog.Find("System.Collections.List<T>") == list);
         Check("docs survive the .lva", list?.Declared.First(m => m.Name == "Add").Doc == "Adds `item` at the end.", list?.Declared.First(m => m.Name == "Add").Doc);
         Check("places survive the .lva", list?.Location is { Line: > 0 } spot && spot.File.EndsWith("List.ant"), list?.Location?.ToString());
         var format = catalog.Find("System.FormatError")!;
@@ -196,17 +196,17 @@ public sealed class ServicesTests : CheckedTest
         var text = catalog.Find("System.String")!;
         Check("Antril header", antril.Header(text) == "public final class String<T : [u8, u16, u32]> : IHashable<String<T>>, IComparable<String<T>>, IToString", antril.Header(text));
         Check("HIR header", hir.Header(text) == "public class System.String<T> : System.Any, System.IHashable<System.String<T>>, System.IComparable<System.String<T>>, System.IToString", hir.Header(text));
-        var dictionary = catalog.Find("System.Dictionary")!;
+        var dictionary = catalog.Find("System.Collections.Dictionary")!;
         Check("generic constraints in the header", antril.Header(dictionary) == "public class Dictionary<K : IHashable<K>, V>", antril.Header(dictionary));
         var sort = catalog.Find("System.Array")!.Declared.First(m => m.Name == "Sort" && m.Parameters.Count == 2 && m.Parameters[1].Type is H.FuncType);
         Check("a func parameter", antril.Signature(sort) == "Sort<T>(T[] items, func<T, T> : i32 order)", antril.Signature(sort));
         var tryParse = catalog.Find("System.Int32")!.Declared.First(m => m.Name == "TryParse");
         Check("a static method returning a nullable", antril.Signature(tryParse) == "static TryParse(str text) : i32?", antril.Signature(tryParse));
-        var count = catalog.Find("System.List")!.Declared.First(m => m.Name == "Count");
+        var count = catalog.Find("System.Collections.List")!.Declared.First(m => m.Name == "Count");
         Check("a property", antril.Signature(count) == "i32 Count { get; }", antril.Signature(count));
         var listing = antril.Listing(catalog, "System.IO");
         Check("a namespace listing", listing.Contains("public static class File") && listing.Contains("public enum FileMode"), listing);
-        var decompiled = antril.Decompile(catalog.Find("System.List")!);
+        var decompiled = antril.Decompile(catalog.Find("System.Collections.List")!);
         Check("List decompiled: sections, loops, lambdas' types", decompiled.Contains("\t\tpublic:\n") && decompiled.Contains("loop (i32 i = 0..count)") && decompiled.Contains("Where(func<T> : bool match) : List<T>"),
             decompiled[..Math.Min(400, decompiled.Length)]);
         Check("decompiled bodies keep the sugar (`a + b`, `list[i]`)", antril.Decompile(catalog.Find("System.Exception")!) is var ex && !ex.Contains("Concat("), ex);
@@ -232,6 +232,7 @@ public sealed class ServicesTests : CheckedTest
 
     private const string Document = """
         import System;
+        import System.Collections;
         import System.IO;
 
         into namespace Shop
@@ -279,7 +280,7 @@ public sealed class ServicesTests : CheckedTest
     private void TokenKinds(H.HirAssembly core)
     {
         var workspace = new AntrilWorkspace([core]);
-        const string text = "import System;\n\npublic value Point { public: i32 x; new(i32 x) { this.x = x; } }\npublic record value Pair { public: i32 a; i32 b; new(i32 a, i32 b); }\npublic exception NotFound { public: new(str m) : base(m) { } }\npublic attribute Tag { }\npublic bitflag enum Mode { Read, Write }\npublic enum Level { Low }\n[Tag] public class Box { i32 count; public: const i32 Max = 3; i32 Size { get => count; } Grow() { count++; } }\nRun(i32 n) : i32 { Pair p = new Pair(1, 2); Point q = new Point(3); Mode m = Mode.Read; Level l = Level.Low; if (n < 0) throw new NotFoundException(\"x\"); return p.a + q.x + Box.Max; }\n";
+        const string text = "import System;\n\npublic value Point { public: i32 x; new(i32 x) { this.x = x; } }\npublic record value Pair { public: i32 a; i32 b; new(i32 a, i32 b); }\npublic exception NotFound { public: new(str m) : base(m) { } }\npublic attribute Tag { }\npublic bitflag enum Mode { Read, Write }\npublic enum Level { Low }\n[Tag] public class Box { i32 count; public: const i32 Max = 3; i32 Size { get => count; } Grow() { count++; } Twice() : i32 { Grow(); this.Grow(); return Size + count + Run(1) + Conv<i32>(2); } Conv<U>(U u) : i32 => 1; }\nRun(i32 n) : i32 { Pair p = new Pair(1, 2); Point q = new Point(3); Mode m = Mode.Read; Level l = Level.Low; Box? nb = null; nb!.Grow(); Maybe()!.Grow(); if (n < 0) throw new NotFoundException(\"x\"); return p.a + q.x + Box.Max; }\nMaybe() : Box? => null;\n";
         var analysis = workspace.Analyze(new SourceText(text, "kinds.ant"));
         var tokens = analysis.Tokens;
         string Kinds(string word, int nth = 0)
@@ -307,18 +308,50 @@ public sealed class ServicesTests : CheckedTest
             ("Max", 1, "Variable+readonly", "a constant, used"),
             ("Size", 0, "Property", "a property"),
             ("Grow", 0, "Method", "a method"),
-            ("Run", 0, "Function", "a function of a namespace"),
+            ("Grow", 1, "Method", "a method of the object, called without `this.`"),
+            ("Grow", 2, "Method", "a method of the object, called with `this.`"),
+            ("Size", 1, "Property+readonly", "a property of the object, read without `this.`"),
+            ("Run", 0, "Function", "a function of a namespace, called"),
+            ("Conv", 0, "Method", "a generic method called with its type arguments (`Conv<i32>(2)`)"),
+            ("Run", 1, "Function", "a function of a namespace"),
             ("Read", 1, "EnumMember+readonly", "an enum's member"),
+            ("Mode", 1, "Bitflags", "a bitflag enum, used as a type"),
+            ("Mode", 2, "Bitflags", "a bitflag enum, before its member"),
+            ("Level", 1, "Enum", "an enum, used as a type"),
+            ("Level", 2, "Enum", "an enum, before its member"),
+            ("Grow", 3, "Method", "a method called on `x!`"),
+            ("Grow", 4, "Method", "a method called on a call's `!` (`Maybe()!.Grow()`)"),
+            ("Maybe", 0, "Function", "a function called before `!`"),
         ];
         var wrong = cases.Where(c => Kinds(c.Word, c.Nth) != c.Expected).Select(c => $"{c.What} `{c.Word}`: {Kinds(c.Word, c.Nth)}, not {c.Expected}").ToList();
         Check($"each kind of name has its token type ({cases.Length} kinds: struct, exception, attribute, bitflags, field, constant, function…)", wrong.Count == 0, string.Join("; ", wrong));
+
+        // The library's names, through `!` and `nameof`: a method after `x!`, an enum and its member, a class in `nameof`.
+        const string library = "import System;\nimport System.Reflection;\n\nMain()\n{\n    MethodInfo? method = Type.Find(\"System.Console\")!.GetMethod(nameof(System.Console.WriteLine), [typeof(str)]);\n    method!.Invoke(null, null);\n    BindingFlags flags = BindingFlags.Default;\n    DayOfWeek day = DayOfWeek.Monday;\n}\n";
+        var libraryTokens = workspace.Analyze(new SourceText(library, "library.ant")).Tokens;
+        string LibraryKind(string word, int nth = 0)
+        {
+            int at = -1;
+            for (int n = 0; n <= nth; n++)
+                at = library.IndexOf(word, at + 1, StringComparison.Ordinal);
+            var token = libraryTokens.FirstOrDefault(t => t.Offset == at);
+            return token.Length == 0 ? "none" : token.Kind.ToString();
+        }
+        (string Word, int Nth, string Expected)[] libraryCases =
+        [
+            ("MethodInfo", 0, "Class"), ("Type", 0, "Class"), ("Find", 0, "Method"), ("GetMethod", 0, "Method"), ("Console", 1, "Class"),
+            ("WriteLine", 0, "Method"), ("Invoke", 0, "Method"), ("BindingFlags", 0, "Bitflags"), ("BindingFlags", 1, "Bitflags"), ("Default", 0, "EnumMember"),
+            ("DayOfWeek", 0, "Enum"), ("DayOfWeek", 1, "Enum"), ("Monday", 0, "EnumMember"),
+        ];
+        var libraryWrong = libraryCases.Where(c => LibraryKind(c.Word, c.Nth) != c.Expected).Select(c => $"`{c.Word}` #{c.Nth}: {LibraryKind(c.Word, c.Nth)}, not {c.Expected}").ToList();
+        Check("the library's names have their token types too (a method after `x!`, enums, a name in `nameof`)", libraryWrong.Count == 0, string.Join("; ", libraryWrong));
     }
 
     /// <summary>A decompiled source with what each name is: no marks left in the text, each span on its name, links to types and members.</summary>
     private void DecompiledNames(H.HirAssembly core)
     {
         var catalog = HirCatalog.Create(core);
-        var list = catalog.Find("System.List")!;
+        var list = catalog.Find("System.Collections.List")!;
         var (text, spans) = AntrilView.Instance.DecompileMarked(list);
         Check("the text is the decompiled source, without marks", text == AntrilView.Instance.Decompile(list) && !text.Any(c => c is '\u0001' or '\u0002' or '\u0003'));
         Check("each span is on the name it says (its member's or type's)", spans.All(s => s.Member is null || text.Substring(s.Offset, s.Length) == s.Member.Name)
@@ -514,6 +547,17 @@ public sealed class ServicesTests : CheckedTest
         var outline = analysis.Outline;
         Check("outline: namespace Shop > Item (fields, new, Total), Main", outline is [{ Name: "Shop", Children: [{ Name: "Item", Children.Count: 4 }, { Name: "Main" }] }],
             string.Join(", ", outline.SelectMany(o => o.Children).Select(c => $"{c.Name}({c.Children.Count})")));
+        // While typing a declaration that has no name yet (`class `, `fn `): no symbol without a name (the editor refuses
+        // the whole outline for one), the rest as it was.
+        foreach (string unfinished in new[] { "\nclass \n", "\nclass {\n    fn Inner() {}\n}\n", "\nfn \n" })
+        {
+            var (unnamed, _) = At(text + unfinished, "Array.Sort");
+            var partial = workspace.Analyze(unnamed).Outline;
+            static IEnumerable<DocumentSymbol> All(IEnumerable<DocumentSymbol> symbols) => symbols.SelectMany(s => All(s.Children).Prepend(s));
+            Check($"outline while typing `{unfinished.Trim()}`: every symbol named, Shop still there",
+                All(partial).All(s => !string.IsNullOrWhiteSpace(s.Name)) && partial.Any(s => s.Name == "Shop"),
+                string.Join(", ", All(partial).Select(s => $"'{s.Name}'")));
+        }
 
         // While typing an unfinished call: `Array.Sort(prices, ` with nothing after it.
         edited = text.Replace("Array.Sort(prices, (a, b) => a - b);", "Array.Sort(prices, ");

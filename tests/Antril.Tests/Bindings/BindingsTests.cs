@@ -140,6 +140,7 @@ public sealed unsafe class BindingsTests : CheckedTest
         Check("the Antril source writes str and func*", crtSource.Contains("strlen(str text) : u64;") && crtSource.Contains("func*<void*, void*> : i32 compare"));
         const string program = """
             import System;
+            import System.Text;
             import System.Runtime.InteropServices;
             import Bindings;
 
@@ -949,6 +950,7 @@ public sealed unsafe class BindingsTests : CheckedTest
         Check("the .lva holds the three imports", fromLva.Types.Count == 1 && fromLva.Types[0].Methods.Count == 3);
         File.WriteAllText(Path.Combine(root, "main.ant"), """
             import System;
+            import System.Text;
             import Bindings;
 
             Main() : i32
@@ -987,6 +989,7 @@ public sealed unsafe class BindingsTests : CheckedTest
         Assert.True(hCode == 0 && File.Exists(hLva), "larva bind reads the header: " + hText.Trim());
         File.WriteAllText(Path.Combine(root, "main2.ant"), """
             import System;
+            import System.Text;
             import Bindings;
 
             Main() : i32

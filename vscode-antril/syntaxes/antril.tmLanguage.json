@@ -198,6 +198,9 @@
     "strings": {
       "patterns": [
         {
+          "include": "#interpolated-string"
+        },
+        {
           "name": "string.quoted.double.antril",
           "begin": "\"",
           "end": "\"|$",
@@ -283,11 +286,11 @@
           "match": "\\b(is|as|and|or|not|with)\\b"
         },
         {
-          "name": "keyword.operator.sizeof.antril",
+          "name": "keyword.other.sizeof.antril",
           "match": "\\b(sizeof)\\b"
         },
         {
-          "name": "keyword.operator.typeid.antril",
+          "name": "keyword.other.typeof.antril",
           "match": "\\b(typeof|default)\\b(?=\\s*\\()"
         },
         {
@@ -428,6 +431,232 @@
         {
           "name": "punctuation.accessor.antril",
           "match": "\\."
+        }
+      ]
+    },
+    "interpolated-string": {
+      "comment": "$\"text {expression,alignment:format} text\": the text is a string, each hole is code (no string scope around it)",
+      "name": "meta.string.interpolated.antril",
+      "begin": "\\$\"",
+      "beginCaptures": {
+        "0": {
+          "name": "string.quoted.double.antril punctuation.definition.string.begin.antril"
+        }
+      },
+      "end": "\"|$",
+      "endCaptures": {
+        "0": {
+          "name": "string.quoted.double.antril punctuation.definition.string.end.antril"
+        }
+      },
+      "patterns": [
+        {
+          "name": "string.quoted.double.antril constant.character.escape.antril",
+          "match": "\\{\\{|\\}\\}"
+        },
+        {
+          "name": "string.quoted.double.antril constant.character.escape.antril",
+          "match": "\\\\(u\\{?[0-9A-Fa-f]+\\}?|x[0-9A-Fa-f]+|.)"
+        },
+        {
+          "include": "#interpolation"
+        },
+        {
+          "name": "string.quoted.double.antril",
+          "match": "[^\"\\\\{}]+"
+        },
+        {
+          "name": "invalid.illegal.antril",
+          "match": "\\}"
+        }
+      ]
+    },
+    "interpolation": {
+      "comment": "A hole: code to its } (brackets in it are nested), an optional :format at its end",
+      "name": "meta.interpolation.antril",
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.interpolation.begin.antril punctuation.section.embedded.begin.antril"
+        }
+      },
+      "end": "(\\})|$",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.interpolation.end.antril punctuation.section.embedded.end.antril"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#interpolation-groups"
+        },
+        {
+          "match": "(:)([^}\"]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.separator.format.antril"
+            },
+            "2": {
+              "name": "constant.other.format.antril"
+            }
+          }
+        },
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#types"
+        },
+        {
+          "include": "#functions"
+        },
+        {
+          "include": "#operators"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "interpolation-groups": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "(\\))|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.parenthesis.begin.antril"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.parenthesis.end.antril"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation-groups"
+            },
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#functions"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "(\\])|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.squarebracket.begin.antril"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.squarebracket.end.antril"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation-groups"
+            },
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#functions"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "(\\})|$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.curlybrace.begin.antril"
+            }
+          },
+          "endCaptures": {
+            "1": {
+              "name": "punctuation.curlybrace.end.antril"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation-groups"
+            },
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#numbers"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#functions"
+            },
+            {
+              "include": "#operators"
+            },
+            {
+              "include": "#punctuation"
+            }
+          ]
         }
       ]
     }
