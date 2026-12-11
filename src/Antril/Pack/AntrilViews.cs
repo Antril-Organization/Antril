@@ -95,7 +95,7 @@ namespace Antril.Pack
 
         private static bool Matches((TypeDecl Type, string Namespace) declaration, string className, string ns) =>
             declaration.Type.Kind is TypeKind.Class or TypeKind.BaseClass or TypeKind.RecordClass
-            && declaration.Type.Name == className && declaration.Namespace == ns;
+            && declaration.Type.Generics.Length == 0 && declaration.Type.Name == className && declaration.Namespace == ns;
 
         /// <summary>Joins each view's class with the class of its name in the same file (the view's members added to it).</summary>
         public CompilationUnit[] Join(CompilationUnit[] units, DiagnosticBag diagnostics)
@@ -122,6 +122,7 @@ namespace Antril.Pack
                     var joined = theirs with
                     {
                         Members = [.. theirs.Members, .. generated.Members],
+                        ViewSpan = generated.Span,
                         Bases = theirs.Bases.Length == 0 ? generated.Bases : theirs.Bases,
                         ViewBase = theirs.Bases.Length == 0 ? null : generated.Bases.FirstOrDefault(),
                     };

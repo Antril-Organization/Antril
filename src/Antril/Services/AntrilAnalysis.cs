@@ -143,9 +143,25 @@ namespace Antril.Services
             return best;
         }
 
+        // Joined members keep their generated positions even though their owner lives in the original source.
+        private static (string Namespace, TypeDecl Type)? JoinedViewAt(MemberDecl[] members, string ns, int offset)
+        {
+            foreach (var member in members)
+            {
+                if (member is TypeDecl { ViewSpan: { } span } type && span.Start <= offset && offset <= span.End)
+                    return (ns, type);
+                if (member is NamespaceDecl n
+                    && JoinedViewAt(n.Members, ns.Length == 0 ? n.Name.ToString() : $"{ns}.{n.Name}", offset) is { } found)
+                    return found;
+            }
+            return null;
+        }
+
         /// <summary>The namespace and type declarations around a position, outermost first.</summary>
         private (string Namespace, TypeDecl? Type) DeclarationsAt(int offset)
         {
+            if (offset >= SourceEnd && JoinedViewAt(unit.Members, "", offset) is { } view)
+                return (view.Namespace, view.Type);
             string ns = "";
             TypeDecl? type = null;
             var members = unit.Members;
@@ -692,6 +708,13 @@ namespace Antril.Services
             string ns = "";
             var members = unit.Members;
             CatalogType? owner = null;
+            if (offset >= SourceEnd && JoinedViewAt(members, ns, offset) is { } view)
+            {
+                ns = view.Namespace;
+                var type = view.Type;
+                owner = Catalog.Find(program.Name, ns, type.Name, type.Generics.Length);
+                members = type.Members;
+            }
             while (true)
             {
                 var member = members.FirstOrDefault(m => m.Span.Start <= offset && offset <= m.Span.End);
