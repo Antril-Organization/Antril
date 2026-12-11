@@ -317,11 +317,10 @@ namespace Antril.Pack
 
         private static void Write(Writer w, JsonObject view, string className, string ns, bool standalone)
         {
-            foreach (string import in new[] { "System", "System.Collections", "System.Web" })
-                w.Line($"import {import};");
-            // Framework references below are qualified. A joined file must keep its own meaning for names like Component.
+            // Generated references are qualified so the defaults need not alter a joined file's name resolution.
             if (standalone)
-                w.Line("import System.Web.Components;");
+                foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
+                    w.Line($"import {import};");
             foreach (var import in view["imports"] as JsonArray ?? [])
                 w.Put("import ").Piece(Str(import!["name"]), Int(import["start"])).Line(";");
             bool scoped = ns.Length > 0;

@@ -127,9 +127,9 @@ public sealed class ViewTests : CheckedTest
     [Fact]
     public void A_view_without_a_class_is_the_class_with_its_code()
     {
-        var view = View("Counter", "@code { i32 count; public: str Label = \"n\"; System.Collections.List<str> Names = new System.Collections.List<str>(); }\n" + CounterText, CounterFragments());
+        var view = View("Counter", "@code { i32 count; public: str Label = \"n\"; List<str> Names = new List<str>(); }\n" + CounterText, CounterFragments());
         string text = view["text"]!.GetValue<string>();
-        view["code"] = new JsonArray(new JsonObject { ["text"] = " i32 count; public: str Label = \"n\"; System.Collections.List<str> Names = new System.Collections.List<str>(); ", ["start"] = text.IndexOf(" i32", StringComparison.Ordinal) });
+        view["code"] = new JsonArray(new JsonObject { ["text"] = " i32 count; public: str Label = \"n\"; List<str> Names = new List<str>(); ", ["start"] = text.IndexOf(" i32", StringComparison.Ordinal) });
         foreach (var fragment in view["fragments"]!.AsArray())
             fragment!["start"] = text.IndexOf(fragment["text"]!.GetValue<string>(), text.IndexOf("<p>", StringComparison.Ordinal), StringComparison.Ordinal);
         var compiled = Compile([], new JsonArray(view));
@@ -227,14 +227,26 @@ public sealed class ViewTests : CheckedTest
     }
 
     [Fact]
-    public void Joining_a_view_preserves_the_original_components_import()
+    public void Joining_a_view_preserves_the_original_imports()
     {
         const string code = """
             import Models;
-            into namespace Models { public class Component {} }
+            into namespace Models
+            {
+                public class Component {}
+                public class Random {}
+                public class List<T> {}
+                public class Event {}
+            }
             into namespace Shop
             {
-                public class Page { Component Item = new Component(); }
+                public class Page
+                {
+                    Component Item = new Component();
+                    Random Generator = new Random();
+                    List<i32> Items = new List<i32>();
+                    Event LastEvent = new Event();
+                }
                 public class Child : System.Web.Components.Component {}
             }
             """;
@@ -242,7 +254,7 @@ public sealed class ViewTests : CheckedTest
         var create = Fragment("create", "Child");
         create["tag"] = "Child";
         var compiled = Compile(new JsonArray(Source("Page.ant", code)), new JsonArray(View("Page", text, create)));
-        Check("Component still resolves to Models.Component and the generated factory compiles",
+        Check("the original types stay unambiguous and the generated factory compiles",
             compiled["assembly"] is not null, Diagnostics(compiled));
     }
 
