@@ -1,6 +1,22 @@
 {
   "scopeName": "antril.weave-code",
-  "comment": "The code in a .weave's braces is Antril's unless the file says another @language.",
-  "injectionSelector": "L:meta.embedded.weave-code - meta.weave.language.other",
-  "patterns": [{ "include": "source.antril" }]
+  "comment": "The code in a .weave's braces is Antril's unless the file says another @language. It is injected once, as one region (meta.embedded.antril) that ends before the brace that closes the code: inside it Antril's grammar works alone (injected again inside its own strings, a closing quote would open another string). Braces in the code are paired here, so a method's body in @code does not end the region.",
+  "injectionSelector": "L:meta.embedded.weave-code - meta.weave.language.other - meta.embedded.antril",
+  "patterns": [
+    {
+      "begin": "(?=[^}])",
+      "end": "(?=\\})",
+      "name": "meta.embedded.antril",
+      "patterns": [{ "include": "#braces" }, { "include": "source.antril" }]
+    }
+  ],
+  "repository": {
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.block.begin.antril" } },
+      "endCaptures": { "0": { "name": "punctuation.section.block.end.antril" } },
+      "patterns": [{ "include": "#braces" }, { "include": "source.antril" }]
+    }
+  }
 }
