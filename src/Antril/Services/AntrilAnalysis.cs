@@ -160,11 +160,15 @@ namespace Antril.Services
         /// <summary>The namespace and type declarations around a position, outermost first.</summary>
         private (string Namespace, TypeDecl? Type) DeclarationsAt(int offset)
         {
-            if (offset >= SourceEnd && JoinedViewAt(unit.Members, "", offset) is { } view)
-                return (view.Namespace, view.Type);
             string ns = "";
             TypeDecl? type = null;
             var members = unit.Members;
+            if (offset >= SourceEnd && JoinedViewAt(members, ns, offset) is { } view)
+            {
+                ns = view.Namespace;
+                type = view.Type;
+                members = type.Members;
+            }
             bool found = true;
             while (found)
             {

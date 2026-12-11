@@ -62,7 +62,7 @@ namespace Antril.Pack
                     var code = result[index];
                     string prefix = code.Text + (code.Text.EndsWith('\n') ? "" : "\n") + "\n";
                     builder.Start(prefix.Length);
-                    Write(builder, v, className, ns);
+                    Write(builder, v, className, ns, standalone: false);
                     var source = new SourceText(prefix + builder.Text, code.Path) { ViewFrom = Math.Min(code.ViewFrom, code.Text.Length) };
                     if (bySource.Remove(code, out var earlier))
                     {
@@ -75,7 +75,7 @@ namespace Antril.Pack
                 }
                 else
                 {
-                    Write(builder, v, className, ns);
+                    Write(builder, v, className, ns, standalone: true);
                     var source = new SourceText(builder.Text, path) { ViewFrom = 0 };
                     result.Add(source);
                     Record(source, path, builder, 0, ns, className);
@@ -315,10 +315,13 @@ namespace Antril.Pack
 
         private static int Int(JsonNode? node) => node?.GetValue<int>() ?? 0;
 
-        private static void Write(Writer w, JsonObject view, string className, string ns)
+        private static void Write(Writer w, JsonObject view, string className, string ns, bool standalone)
         {
-            foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
+            foreach (string import in new[] { "System", "System.Collections", "System.Web" })
                 w.Line($"import {import};");
+            // Framework references below are qualified. A joined file must keep its own meaning for names like Component.
+            if (standalone)
+                w.Line("import System.Web.Components;");
             foreach (var import in view["imports"] as JsonArray ?? [])
                 w.Put("import ").Piece(Str(import!["name"]), Int(import["start"])).Line(";");
             bool scoped = ns.Length > 0;

@@ -226,6 +226,54 @@ public sealed class ViewTests : CheckedTest
             && definition["line"]?.GetValue<int>() == 0 && definition["character"]?.GetValue<int>() == count, definition?.ToJsonString());
     }
 
+    [Fact]
+    public void Joining_a_view_preserves_the_original_components_import()
+    {
+        const string code = """
+            import Models;
+            into namespace Models { public class Component {} }
+            into namespace Shop
+            {
+                public class Page { Component Item = new Component(); }
+                public class Child : System.Web.Components.Component {}
+            }
+            """;
+        const string text = "<Child />";
+        var create = Fragment("create", "Child");
+        create["tag"] = "Child";
+        var compiled = Compile(new JsonArray(Source("Page.ant", code)), new JsonArray(View("Page", text, create)));
+        Check("Component still resolves to Models.Component and the generated factory compiles",
+            compiled["assembly"] is not null, Diagnostics(compiled));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void View_completion_includes_nested_class_type_parameters(bool joined)
+    {
+        const string declaration = "public class Rows<TItem> { public: Pick(TItem item) : TItem => item; }";
+        const string text = "@code { " + declaration + " }";
+        var view = View("Page", text);
+        view["code"] = new JsonArray(new JsonObject { ["text"] = declaration, ["start"] = text.IndexOf(declaration, StringComparison.Ordinal) });
+        string source = Path.Combine(root, "Page.ant");
+        const string uri = "file:///Page.weave";
+        var problems = Ask("lsp.analyze", new JsonObject
+        {
+            ["path"] = view["path"]!.GetValue<string>(), ["uri"] = uri, ["text"] = text,
+            ["workspace"] = new JsonObject { ["references"] = new JsonArray(Core()) },
+            ["others"] = joined ? new JsonArray(source) : new JsonArray(),
+            ["open"] = new JsonObject { [source] = "into namespace Shop { public class Page {} }" },
+            ["views"] = new JsonArray(view),
+        });
+        Check("view analysis succeeds", problems?.AsArray().Count == 0, problems?.ToJsonString());
+        var completion = Ask("lsp.completion", new JsonObject
+        {
+            ["uri"] = uri, ["line"] = 0, ["character"] = text.IndexOf("Pick(TI", StringComparison.Ordinal) + "Pick(TI".Length,
+        });
+        Check("the nested class's TItem is in completion scope",
+            completion?["items"]?.AsArray().Any(i => i?["label"]?.GetValue<string>() == "TItem") == true, completion?.ToJsonString());
+    }
+
     private JsonNode? Ask(string method, JsonObject parameters)
     {
         var response = language.Handle(new JsonObject { ["method"] = method, ["params"] = parameters.DeepClone() });
