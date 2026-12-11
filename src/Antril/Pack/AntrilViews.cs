@@ -30,6 +30,35 @@ namespace Antril.Pack
             public required SourceText Source { get; set; }
         }
 
+        // ── What views are in Antril ───────────────────
+
+        /// <summary>The word Antril imports with (<c>import</c>): <c>@import</c> in a view, whatever the lexer calls it.</summary>
+        internal static string ImportWord { get; } = Lexer.Keywords.First(k => k.Value == TokenKind.Import).Key;
+
+        /// <summary>
+        /// The directives Antril gives views, each written as Antril code: <c>@import</c> (the import keyword's word),
+        /// <c>@using</c> (the same), <c>@inherits</c>, <c>@implements</c>, <c>@attribute</c> and <c>@typeparam</c>.
+        /// </summary>
+        internal static (string Name, string Help, string Example)[] Directives { get; } =
+        [
+            (ImportWord, $"Names from a namespace, as Antril's `{ImportWord}` takes them", $"@{ImportWord} System.Text"),
+            ("using", $"The same as @{ImportWord}", "@using App.Model"),
+            ("inherits", "The class the component derives from (a Component)", "@inherits Page"),
+            ("implements", "Interfaces the component's class implements", "@implements IDisposable"),
+            ("attribute", "An attribute on the component's class, as Antril writes attributes", "@attribute [Obsolete(\"Use Counter2\")]"),
+            ("typeparam", "A type parameter of the component's class", "@typeparam T"),
+        ];
+
+        /// <summary>What larva reads views with (<c>info</c>'s <c>views</c>): Antril's strings, comments and directives.</summary>
+        internal static JsonObject Syntax() => new()
+        {
+            ["quotes"] = new JsonArray("\"", "'"),
+            ["escape"] = "\\",
+            ["lineComment"] = "//",
+            ["blockComment"] = new JsonArray("/*", "*/"),
+            ["directives"] = new JsonArray([.. Directives.Select(d => (JsonNode)new JsonObject { ["name"] = d.Name, ["help"] = d.Help, ["example"] = d.Example })]),
+        };
+
         private readonly List<Written> written = [];
         private readonly Dictionary<SourceText, List<Written>> bySource = new(ReferenceEqualityComparer.Instance);
 
@@ -121,8 +150,10 @@ namespace Antril.Pack
                         continue;
                     var joined = theirs with
                     {
+                        Attributes = [.. theirs.Attributes, .. generated.Attributes],
                         Members = [.. theirs.Members, .. generated.Members],
-                        Bases = theirs.Bases.Length == 0 ? generated.Bases : theirs.Bases,
+                        // The class's own bases, then the view's interfaces (`@implements`: after its base).
+                        Bases = theirs.Bases.Length == 0 ? generated.Bases : [.. theirs.Bases, .. generated.Bases.Skip(1)],
                         ViewBase = theirs.Bases.Length == 0 ? null : generated.Bases.FirstOrDefault(),
                     };
                     members = Replace(members, theirs, joined, generated);
@@ -317,20 +348,34 @@ namespace Antril.Pack
         private static void Write(Writer w, JsonObject view, string className, string ns)
         {
             foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
-                w.Line($"import {import};");
-            foreach (var import in view["imports"] as JsonArray ?? [])
-                w.Put("import ").Piece(Str(import!["name"]), Int(import["start"])).Line(";");
+                w.Line($"{ImportWord} {import};");
+            // The view's directives (larva before them: its `imports` and `base`), each as Antril writes it.
+            var directives = view["directives"] is JsonArray list
+                ? [.. list.OfType<JsonObject>().Select(d => (Name: Str(d["name"]), Text: Str(d["text"]), Start: Int(d["start"])))]
+                : (view["imports"] as JsonArray ?? []).OfType<JsonObject>().Select(i => (Name: "using", Text: Str(i["name"]), Start: Int(i["start"])))
+                    .Concat(view["base"] is JsonObject b ? [(Name: "inherits", Text: Str(b["name"]), Start: Int(b["start"]))] : [])
+                    .ToList();
+            List<(string Name, string Text, int Start)> Of(params string[] names) => [.. directives.Where(d => names.Contains(d.Name))];
+            foreach (var import in Of(ImportWord, "using"))
+                w.Put(ImportWord + " ").Piece(import.Text, import.Start).Line(";");
             bool scoped = ns.Length > 0;
             if (scoped)
                 w.Line($"into namespace {ns}").Line("{");
             foreach (var prelude in view["prelude"] as JsonArray ?? [])
                 w.Piece(Str(prelude!["text"]), Int(prelude["start"])).Line();
-            string baseName = view["base"] is JsonObject b ? Str(b["name"]) : "System.Web.Components.Component";
-            w.Put($"public class {className} : ");
-            if (view["base"] is JsonObject written)
-                w.Piece(Str(written["name"]), Int(written["start"]));
+            foreach (var attribute in Of("attribute"))
+                w.Piece(attribute.Text, attribute.Start).Line();
+            w.Put($"public class {className}");
+            var generics = Of("typeparam");
+            for (int i = 0; i < generics.Count; i++)
+                w.Put(i == 0 ? "<" : ", ").Piece(generics[i].Text, generics[i].Start).Put(i == generics.Count - 1 ? ">" : "");
+            w.Put(" : ");
+            if (Of("inherits").LastOrDefault() is { Name: not null } inherits)
+                w.Piece(inherits.Text, inherits.Start);
             else
-                w.Put(baseName);
+                w.Put("System.Web.Components.Component");
+            foreach (var implements in Of("implements"))
+                w.Put(", ").Piece(implements.Text, implements.Start);
             w.Line().Line("{");
             foreach (var code in view["code"] as JsonArray ?? [])
                 w.Piece(Str(code!["text"]), Int(code["start"])).Line();

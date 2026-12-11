@@ -79,6 +79,7 @@ namespace Antril.Pack
             ["hir"] = LvaFormat.Version,
             ["extensions"] = new JsonArray(".ant"),
             ["keywords"] = new JsonArray([.. Lexer.Keywords.Keys.Order(StringComparer.Ordinal).Select(k => (JsonNode)k)]),
+            ["views"] = AntrilViews.Syntax(),
             ["tokenTypes"] = new JsonArray([.. Enum.GetNames<SemanticKind>().Select(n => (JsonNode)(char.ToLowerInvariant(n[0]) + n[1..]))]),
             ["tokenModifiers"] = new JsonArray("declaration", "static", "readonly", "defaultLibrary"),
         };

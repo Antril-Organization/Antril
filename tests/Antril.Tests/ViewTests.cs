@@ -181,6 +181,84 @@ public sealed class ViewTests : CheckedTest
             && second.Base is Larva.Hir.NamedType parent && parent.Type.IsDefinition && assembly.Type(parent.Type) == first);
     }
 
+    /// <summary>A view's directives as larva sends them (<c>{name, text, start}</c>: where its text is in the view).</summary>
+    private static JsonArray Directives(string text, params (string Name, string Text)[] directives) =>
+        new([.. directives.Select(d => (JsonNode)new JsonObject { ["name"] = d.Name, ["text"] = d.Text, ["start"] = text.IndexOf("@" + d.Name + " " + d.Text, StringComparison.Ordinal) + d.Name.Length + 2 })]);
+
+    [Fact]
+    public void Antril_says_which_directives_views_have_from_its_own_words()
+    {
+        var info = language.Handle(new JsonObject { ["method"] = "info" })["result"]!["views"]!.AsObject();
+        string[] names = [.. info["directives"]!.AsArray().Select(d => d!["name"]!.GetValue<string>())];
+        Check("the import directive is Antril's import keyword", names[0] == Lexer.Keywords.First(k => k.Value == TokenKind.Import).Key, string.Join(", ", names));
+        Check("and the others", new[] { "using", "inherits", "implements", "attribute", "typeparam" }.All(names.Contains), string.Join(", ", names));
+        Check("each says what it does and how it is written", info["directives"]!.AsArray().All(d => d!["help"] is not null && d["example"]!.GetValue<string>().StartsWith('@')));
+        Check("and the strings and comments", info["lineComment"]!.GetValue<string>() == "//" && info["quotes"]!.AsArray().Count == 2);
+    }
+
+    [Fact]
+    public void A_views_directives_are_written_as_Antril_imports_attributes_bases_and_type_parameters()
+    {
+        const string program = """
+            import System;
+            into namespace Shop
+            {
+                public attribute Tag { public: str Name; new(str name) { Name = name; } }
+                public interface IShown { Shown() : str; }
+            }
+            """;
+        string text = "@import System.Text\n@attribute [Tag(\"caja\")]\n@implements IShown\n@typeparam T\n@code { public: T? Value; Shown() : str { StringBuilder b = new StringBuilder(); b.Append(\"x\"); return b.ToString(); } }\n<p>{Shown()}</p>\n";
+        var view = View("Box", text, Fragment("expression", "Shown()"));
+        view["fragments"]![0]!["start"] = text.IndexOf("{Shown()}", StringComparison.Ordinal) + 1;
+        view["code"] = new JsonArray(new JsonObject { ["text"] = text[(text.IndexOf("@code {", StringComparison.Ordinal) + 7)..text.IndexOf("}\n<p>", StringComparison.Ordinal)], ["start"] = text.IndexOf("@code {", StringComparison.Ordinal) + 7 });
+        view["directives"] = Directives(text, ("import", "System.Text"), ("attribute", "[Tag(\"caja\")]"), ("implements", "IShown"), ("typeparam", "T"));
+        var compiled = Compile(new JsonArray(Source("Shop.ant", program)), new JsonArray(view));
+        Check("the view with its directives compiles", compiled["assembly"] is not null, Diagnostics(compiled));
+        if (compiled["assembly"] is null)
+            return;
+        var box = Read(compiled).Types.Single(t => t.FullName == "Shop.Box");
+        Check("its attribute", box.Attributes.Count == 1, box.Attributes.Count.ToString());
+        Check("its interface", box.Interfaces.Count == 1);
+        Check("its type parameter", box.Generics.Count == 1 && box.Generics[0].Name == "T");
+    }
+
+    [Fact]
+    public void A_directive_written_wrong_is_said_where_it_is_in_the_view()
+    {
+        string text = "@import System.Nothing.Here\n@attribute [Missing]\n<p>x</p>\n";
+        var view = View("Box", text);
+        view["directives"] = Directives(text, ("import", "System.Nothing.Here"), ("attribute", "[Missing]"));
+        var compiled = Compile([], new JsonArray(view));
+        string said = Diagnostics(compiled);
+        Check("the import that names nothing, where its name is", said.Contains("Box.weave(1,9): error AN1084"), said);
+        Check("the attribute that is not there, where its name is", said.Contains("Box.weave(2,13): error AN1058"), said);
+    }
+
+    [Fact]
+    public void A_class_of_the_views_name_gets_its_attributes_and_interfaces_too()
+    {
+        const string code = """
+            import System;
+            import System.Web.Components;
+            into namespace Shop
+            {
+                public attribute Tag { public: str Name; new(str name) { Name = name; } }
+                public interface IShown { Shown() : str; }
+                public class Card : Component { public: Shown() : str => "card"; }
+            }
+            """;
+        string text = "@attribute [Tag(\"t\")]\n@implements IShown\n<p>{Shown()}</p>\n";
+        var view = View("Card", text, Fragment("expression", "Shown()"));
+        view["fragments"]![0]!["start"] = text.IndexOf("{Shown()}", StringComparison.Ordinal) + 1;
+        view["directives"] = Directives(text, ("attribute", "[Tag(\"t\")]"), ("implements", "IShown"));
+        var compiled = Compile(new JsonArray(Source("Card.ant", code)), new JsonArray(view));
+        Check("the view joins its class", compiled["assembly"] is not null, Diagnostics(compiled));
+        if (compiled["assembly"] is null)
+            return;
+        var card = Read(compiled).Types.Single(t => t.FullName == "Shop.Card");
+        Check("with the view's attribute and interface", card.Attributes.Count == 1 && card.Interfaces.Count == 1, $"{card.Attributes.Count} {card.Interfaces.Count}");
+    }
+
     private JsonNode? Ask(string method, JsonObject parameters)
     {
         var response = language.Handle(new JsonObject { ["method"] = method, ["params"] = parameters.DeepClone() });
