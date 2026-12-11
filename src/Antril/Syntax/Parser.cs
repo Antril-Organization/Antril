@@ -251,8 +251,12 @@ namespace Antril.Syntax
             while (At(TokenKind.Import))
                 imports.Add(ParseImport());
             var members = ParseMembers(TokenKind.EndOfFile, inType: false);
+            imports.AddRange(viewImports);
             return new CompilationUnit(source, [.. imports], [.. members], new TextSpan(0, source.Text.Length));
         }
+
+        /// <summary>The imports of a view's code, written after the file's own members (<see cref="SourceText.ViewFrom"/>).</summary>
+        private readonly List<ImportDirective> viewImports = [];
 
         /// <summary>
         /// <c>import D;</c>, <c>import D as X;</c>, <c>import A, B, C from D;</c> or <c>import A, B, C from D as E, F, G;</c>
@@ -395,6 +399,11 @@ namespace Antril.Syntax
                 var section = inType ? Modifiers.None : sectionAccess;
                 while (!At(end) && !At(TokenKind.EndOfFile))
                 {
+                    if (end == TokenKind.EndOfFile && At(TokenKind.Import) && Current.Span.Start >= source.ViewFrom)
+                    {
+                        viewImports.Add(ParseImport());
+                        continue;
+                    }
                     if (AccessLabel() is var label and not Modifiers.None)
                     {
                         section = label;
@@ -1295,6 +1304,9 @@ namespace Antril.Syntax
 
         // ── Types ──────────────────────────────────────────
 
+        private bool AtViewType() =>
+            At(TokenKind.Dollar) && Current.Span.Start >= source.ViewFrom && Peek(1).Kind == TokenKind.Identifier && Peek(1).Text is "type" or "element" && Peek(2).Kind == TokenKind.OpenParen;
+
         private static bool StartsType(Token token) =>
             token.Kind is TokenKind.Identifier or TokenKind.Void or TokenKind.Ampersand || Lexer.IsPrimitive(token.Kind);
 
@@ -1311,6 +1323,16 @@ namespace Antril.Syntax
         {
             int start = position;
             TypeSyntax type;
+            if (AtViewType())
+            {
+                // `$type(expr)`, `$element(items)`: only in code the pack writes for a view.
+                Next();
+                bool element = Next().Text == "element";
+                Next();
+                var of = ParseExpression();
+                Expect(TokenKind.CloseParen, "')'");
+                return new ViewTypeSyntax(of, element, From(start));
+            }
             if (At(TokenKind.OpenParen))
             {
                 // `(i32, str)`: System.ValueTuple<i32, str> (two or more types).
@@ -1706,7 +1728,7 @@ namespace Antril.Syntax
                 Next();
             var declaration = Try(() =>
             {
-                if (!StartsType(Current) && !At(TokenKind.OpenParen))
+                if (!StartsType(Current) && !At(TokenKind.OpenParen) && !AtViewType())
                     return null;
                 var type = ParseType();
                 if (!At(TokenKind.Identifier) || Peek(1).Kind is not (TokenKind.Equal or TokenKind.Semicolon or TokenKind.Comma))

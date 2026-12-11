@@ -31,6 +31,8 @@ namespace Antril.Pack
         private readonly Dictionary<string, AntrilWorkspace> workspaces = new(StringComparer.Ordinal);
         private readonly Dictionary<string, AntrilAnalysis> analyses = new(StringComparer.Ordinal);
         private readonly Dictionary<string, AntrilWorkspace> analysisWorkspace = new(StringComparer.Ordinal);
+        /// <summary>The views an analysis was made with (its document's positions are a view's when it is one).</summary>
+        private readonly Dictionary<string, (AntrilViews Views, string? View)> analysisViews = new(StringComparer.Ordinal);
         private AntrilWorkspace? lastWorkspace;
 
         /// <summary>One request's answer (the whole response object).</summary>
@@ -61,8 +63,8 @@ namespace Antril.Pack
             "lsp.hover" => At(parameters, Hover),
             "lsp.definition" => At(parameters, Definition),
             "lsp.signatures" => At(parameters, Signatures),
-            "lsp.symbols" => AnalysisOf(parameters) is { } a ? Symbols(a.Outline) : new JsonArray(),
-            "lsp.tokens" => AnalysisOf(parameters) is { } a ? SemanticTokens(a) : new JsonObject { ["data"] = new JsonArray() },
+            "lsp.symbols" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Symbols(a.Outline) : new JsonArray(),
+            "lsp.tokens" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? SemanticTokens(a) : new JsonObject { ["data"] = new JsonArray() },
             "lsp.workspaceSymbols" => WorkspaceSymbols(parameters["query"]?.GetValue<string>() ?? ""),
             "lsp.decompile" => Decompile(parameters),
             _ => throw new LanguageException($"antril: no request `{method}`"),
@@ -124,9 +126,10 @@ namespace Antril.Pack
         // ── compile ────────────────────────────────────
 
         /// <summary>
-        /// <c>{name, sources: [{path, text?}], references, resources?: [{name, data}], external?: [names], library?}</c>:
+        /// <c>{name, sources: [{path, text?}], references, resources?: [{name, data}], external?: [names], library?, views?}</c>:
         /// <c>{assembly (base64) or null, diagnostics: [{text, error, code, file, line, column}], timings}</c>. A
         /// <c>library</c> names its files by their folder and file (System.Core/List.ant), not where they were on disk.
+        /// <c>views</c>: the .weave files larva read, their fragments numbered (<see cref="AntrilViews"/>).
         /// </summary>
         private JsonObject Compile(JsonObject parameters)
         {
@@ -139,18 +142,30 @@ namespace Antril.Pack
             }
             var references = Assemblies(parameters["references"]);
             var resources = (parameters["resources"] as JsonArray ?? []).Select(r => new HirResource(r!["name"]!.GetValue<string>(), Convert.FromBase64String(r["data"]!.GetValue<string>()))).ToList();
+            AntrilViews? views = null;
+            if (parameters["views"] is JsonArray { Count: > 0 } viewList)
+            {
+                views = new AntrilViews();
+                sources = views.Sources(sources, viewList, references);
+            }
             var result = AntrilCompiler.Compile(sources, references, name, resources: resources.Count > 0 ? resources : null, externalAssemblies: Strings(parameters["external"]),
-                options: Options(parameters["options"]));
+                options: Options(parameters["options"]), views: views is null ? null : views.Join);
             var diagnostics = new JsonArray();
             foreach (var diagnostic in result.Diagnostics)
             {
                 var (line, column) = diagnostic.Source.LineColumn(diagnostic.Span.Start);
+                string file = diagnostic.Source.Path, text = diagnostic.ToString();
+                if (views?.InView(diagnostic) is { } inView)
+                {
+                    (file, line, column) = inView;
+                    text = $"{file}({line},{column}): {(diagnostic.IsError ? "error" : "warning")} {diagnostic.Code}: {diagnostic.Message}";
+                }
                 diagnostics.Add((JsonNode)new JsonObject
                 {
-                    ["text"] = diagnostic.ToString(),
+                    ["text"] = text,
                     ["error"] = diagnostic.IsError,
                     ["code"] = diagnostic.Code,
-                    ["file"] = diagnostic.Source.Path,
+                    ["file"] = file,
                     ["line"] = line,
                     ["column"] = column,
                 });
@@ -272,11 +287,16 @@ namespace Antril.Pack
         /// sources}]}}</c>: the document analyzed with the rest of its program (open documents as they are in the editor),
         /// against the workspace's libraries (made once per key: System.Core, the project's assemblies, its dependencies
         /// built for another GC compiled here as references of their own domain). The diagnostics, as the editor shows them.
+        /// <c>views?</c>: the program's views (.weave), as <c>compile</c> takes them; the document may be one of them (its
+        /// code is analyzed as written for it, and what is said about it is said where it is in the view).
         /// </summary>
         private JsonArray Analyze(JsonObject parameters)
         {
             string uri = parameters["uri"]!.GetValue<string>();
             string path = parameters["path"]!.GetValue<string>();
+            if (parameters["views"] is JsonArray { Count: > 0 } viewList)
+                return AnalyzeWithViews(uri, path, parameters, viewList);
+            analysisViews.Remove(uri);
             var ws = Workspace(parameters["workspace"] as JsonObject ?? []);
             var open = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (parameters["open"] is JsonObject texts)
@@ -309,6 +329,68 @@ namespace Antril.Pack
             }
             return diagnostics;
         }
+
+        /// <summary>The document analyzed with the program's views: a view's code, or a source a view's code joins.</summary>
+        private JsonArray AnalyzeWithViews(string uri, string path, JsonObject parameters, JsonArray viewList)
+        {
+            var ws = Workspace(parameters["workspace"] as JsonObject ?? []);
+            var open = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (parameters["open"] is JsonObject texts)
+                foreach (var (file, text) in texts)
+                    open[Path.GetFullPath(file)] = text!.GetValue<string>();
+            bool isView = viewList.Any(v => v?["path"]?.GetValue<string>() is { } p && string.Equals(Path.GetFullPath(p), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase));
+            var sources = new List<SourceText>();
+            if (!isView)
+                sources.Add(new SourceText(parameters["text"]!.GetValue<string>(), path));
+            foreach (string file in Strings(parameters["others"]))
+            {
+                string full = Path.GetFullPath(file);
+                if (string.Equals(full, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (open.TryGetValue(full, out var text) || File.Exists(full) && TryRead(full, out text))
+                    sources.Add(new SourceText(text, file));
+            }
+            var views = new AntrilViews();
+            sources = views.Sources(sources, viewList, ws.References);
+            var document = isView ? views.SourceOf(path) : sources.FirstOrDefault(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (document is null)
+                return [];
+            var analysis = ws.Analyze(document, [.. sources.Where(s => !ReferenceEquals(s, document))], views: views.Join);
+            analyses[uri] = analysis;
+            analysisWorkspace[uri] = ws;
+            analysisViews[uri] = (views, isView ? path : null);
+            var diagnostics = new JsonArray();
+            int from = views.CodeFrom(document);
+            foreach (var problem in analysis.Problems)
+            {
+                int line = problem.Line - 1, column = problem.Column - 1, endLine = problem.EndLine - 1, endColumn = problem.EndColumn - 1;
+                if (isView)
+                {
+                    // Said where it is in the view; what is said about code the view did not write, at the piece it is for.
+                    // What is said about the class's own file (the view's code joins it) is said there.
+                    if (views.ToEditor(document.Path, line, column, exact: false) is not { } start
+                        || !string.Equals(Path.GetFullPath(start.Path), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var end = views.ToEditor(document.Path, endLine, endColumn) is { } e && (e.Line, e.Character).CompareTo((start.Line, start.Character)) >= 0
+                        ? e : start with { Character = start.Character + 1 };
+                    (line, column, endLine, endColumn) = (start.Line, start.Character, end.Line, end.Character);
+                }
+                else if (Offset(analysis.Text, line, column) >= from)
+                    continue;  // in a view's code: said in the view
+                diagnostics.Add((JsonNode)new JsonObject
+                {
+                    ["range"] = Range(line, column, endLine, endColumn),
+                    ["severity"] = problem.Severity == ProblemSeverity.Error ? 1 : 2,
+                    ["code"] = problem.Code,
+                    ["source"] = "antril",
+                    ["message"] = problem.Message,
+                });
+            }
+            return diagnostics;
+        }
+
+        private bool IsView(JsonObject parameters) =>
+            analysisViews.TryGetValue(parameters["uri"]?.GetValue<string>() ?? "", out var v) && v.View is not null;
 
         private AntrilWorkspace Workspace(JsonObject description)
         {
@@ -359,6 +441,7 @@ namespace Antril.Pack
             string uri = parameters["uri"]!.GetValue<string>();
             analyses.Remove(uri);
             analysisWorkspace.Remove(uri);
+            analysisViews.Remove(uri);
             return null;
         }
 
@@ -367,6 +450,7 @@ namespace Antril.Pack
             workspaces.Clear();
             analyses.Clear();
             analysisWorkspace.Clear();
+            analysisViews.Clear();
             lastWorkspace = null;
             return null;
         }
@@ -379,8 +463,71 @@ namespace Antril.Pack
             string uri = parameters["uri"]!.GetValue<string>();
             if (!analyses.TryGetValue(uri, out var analysis))
                 return null;
-            int offset = Offset(analysis.Text, parameters["line"]!.GetValue<int>(), parameters["character"]!.GetValue<int>());
-            return feature(analysis, analysisWorkspace[uri], offset);
+            int line = parameters["line"]!.GetValue<int>(), character = parameters["character"]!.GetValue<int>();
+            if (!analysisViews.TryGetValue(uri, out var withViews))
+                return feature(analysis, analysisWorkspace[uri], Offset(analysis.Text, line, character));
+            if (withViews.View is { } view)
+            {
+                // In a view: only its code has features (the markup is the editor's).
+                if (withViews.Views.ToCode(view, line, character) is not { } code)
+                    return null;
+                (line, character) = code;
+            }
+            var answer = feature(analysis, analysisWorkspace[uri], Offset(analysis.Text, line, character));
+            return answer is null ? null : InEditor(answer, withViews.Views, withViews.View);
+        }
+
+        /// <summary>
+        /// An answer about code with views' code in it, where the editor has things: a completion's edits in the view (an
+        /// import becomes the view's <c>@using</c>), a definition in the view it is in.
+        /// </summary>
+        private static JsonNode? InEditor(JsonNode answer, AntrilViews views, string? view)
+        {
+            if (answer is not JsonObject result)
+                return answer;
+            if (result["items"] is JsonArray items)
+            {
+                if (view is null)
+                    return result;
+                string codePath = views.SourceOf(view)!.Path;
+                foreach (var item in items.OfType<JsonObject>())
+                {
+                    if (item["textEdit"]?["range"] is JsonObject range && Moved(range, codePath, views) is not { } moved)
+                        item.Remove("textEdit");
+                    if (item["additionalTextEdits"] is JsonArray edits)
+                    {
+                        // `import X;` at the top of the code: `@using X` at the top of the view.
+                        var usings = new JsonArray();
+                        foreach (var edit in edits.OfType<JsonObject>())
+                            if (edit["newText"]?.GetValue<string>() is { } text && text.TrimStart().StartsWith("import ", StringComparison.Ordinal))
+                                usings.Add((JsonNode)new JsonObject { ["range"] = Range(0, 0, 0, 0), ["newText"] = "@using " + text.Trim()["import ".Length..].TrimEnd(';', ' ', '\n') + "\n" });
+                        item["additionalTextEdits"] = usings;
+                    }
+                }
+                return result;
+            }
+            if (result["file"]?.GetValue<string>() is { } file && result["line"] is { } l && result["character"] is { } c)
+            {
+                if (views.ToEditor(file, l.GetValue<int>(), c.GetValue<int>(), exact: false) is not { } at)
+                    return null;
+                result["file"] = at.Path;
+                result["line"] = at.Line;
+                result["character"] = at.Character;
+            }
+            return result;
+        }
+
+        /// <summary>A range of the view's code moved to where it is in the view (both ends in the same piece), or null.</summary>
+        private static JsonObject? Moved(JsonObject range, string codePath, AntrilViews views)
+        {
+            var start = range["start"]!;
+            var end = range["end"]!;
+            if (views.ToEditor(codePath, start["line"]!.GetValue<int>(), start["character"]!.GetValue<int>()) is not { } s
+                || views.ToEditor(codePath, end["line"]!.GetValue<int>(), end["character"]!.GetValue<int>()) is not { } e)
+                return null;
+            range["start"] = new JsonObject { ["line"] = s.Line, ["character"] = s.Character };
+            range["end"] = new JsonObject { ["line"] = e.Line, ["character"] = e.Character };
+            return range;
         }
 
         private static bool TryRead(string file, out string text)

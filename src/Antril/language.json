@@ -7,6 +7,7 @@
   "license": "Proprietary",
   "homepage": "https://antril.org",
   "extensions": [".ant"],
+  "views": { "quotes": ["\"", "'"], "escape": "\\", "lineComment": "//", "blockComment": ["/*", "*/"] },
   "icon": "ant-file.ico",
   "abi": 1,
   "larva": "0.8.0",

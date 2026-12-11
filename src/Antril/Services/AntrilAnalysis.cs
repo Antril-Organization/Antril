@@ -36,13 +36,17 @@ namespace Antril.Services
         /// parsed again (<see cref="Parsed"/>); of the other files only the declarations are bound (and generic code), since
         /// the analysis keeps only what is in <paramref name="document"/>.
         /// </summary>
-        public AntrilAnalysis Analyze(SourceText document, IReadOnlyList<SourceText>? others = null, string assemblyName = "Program")
+        /// <param name="views">What views' code needs after parsing (their classes joined with the classes of their names), as compiling does.</param>
+        public AntrilAnalysis Analyze(SourceText document, IReadOnlyList<SourceText>? others = null, string assemblyName = "Program",
+            Func<CompilationUnit[], DiagnosticBag, CompilationUnit[]>? views = null)
         {
             var watch = Stopwatch.StartNew();
             var sources = (others ?? []).Where(o => o.Path != document.Path).Prepend(document).ToArray();
             var diagnostics = new DiagnosticBag();
             var bags = new DiagnosticBag[sources.Length];
             var (units, table) = Parser.ParseAll(sources, bags, References, diagnostics, parallel: false, Parsed);
+            if (views is not null)
+                units = views(units, diagnostics);
             Parsed.Keep(sources.Select(s => s.Path));
             // A file found parsed is the text it was parsed from (what the diagnostics and the recorded spans name).
             document = units[0].Source;
@@ -100,21 +104,25 @@ namespace Antril.Services
 
         public string Text => source.Text;
 
+        private int SourceEnd => Math.Min(source.ViewFrom, source.Text.Length);
+
+        private IEnumerable<ImportDirective> SourceImports => unit.Imports.Where(i => i.Span.Start < SourceEnd);
+
         /// <summary>Where an `import` goes: the start of the line after the last one (the start of the file without any).</summary>
         public int ImportOffset
         {
             get
             {
-                if (unit.Imports.Length == 0)
+                int end = SourceImports.Select(i => Math.Min(i.Span.End, SourceEnd)).DefaultIfEmpty(-1).Max();
+                if (end < 0)
                     return 0;
-                int end = unit.Imports.Max(i => i.Span.Start + i.Span.Length);
-                int newline = source.Text.IndexOf('\n', end);
-                return newline < 0 ? source.Text.Length : newline + 1;
+                int newline = source.Text.IndexOf('\n', end, SourceEnd - end);
+                return newline < 0 ? SourceEnd : newline + 1;
             }
         }
 
         /// <summary>Whether the document imports anything yet (a first import is followed by a blank line).</summary>
-        public bool HasImports => unit.Imports.Length > 0;
+        public bool HasImports => SourceImports.Any();
 
         private H.HirType Global(H.HirType type) => Catalog.Globalize(type, program);
 
@@ -135,12 +143,32 @@ namespace Antril.Services
             return best;
         }
 
+        // Joined members keep their generated positions even though their owner lives in the original source.
+        private static (string Namespace, TypeDecl Type)? JoinedViewAt(MemberDecl[] members, string ns, int offset)
+        {
+            foreach (var member in members)
+            {
+                if (member is TypeDecl { ViewSpan: { } span } type && span.Start <= offset && offset <= span.End)
+                    return (ns, type);
+                if (member is NamespaceDecl n
+                    && JoinedViewAt(n.Members, ns.Length == 0 ? n.Name.ToString() : $"{ns}.{n.Name}", offset) is { } found)
+                    return found;
+            }
+            return null;
+        }
+
         /// <summary>The namespace and type declarations around a position, outermost first.</summary>
         private (string Namespace, TypeDecl? Type) DeclarationsAt(int offset)
         {
             string ns = "";
             TypeDecl? type = null;
             var members = unit.Members;
+            if (offset >= SourceEnd && JoinedViewAt(members, ns, offset) is { } view)
+            {
+                ns = view.Namespace;
+                type = view.Type;
+                members = type.Members;
+            }
             bool found = true;
             while (found)
             {
@@ -684,6 +712,13 @@ namespace Antril.Services
             string ns = "";
             var members = unit.Members;
             CatalogType? owner = null;
+            if (offset >= SourceEnd && JoinedViewAt(members, ns, offset) is { } view)
+            {
+                ns = view.Namespace;
+                var type = view.Type;
+                owner = Catalog.Find(program.Name, ns, type.Name, type.Generics.Length);
+                members = type.Members;
+            }
             while (true)
             {
                 var member = members.FirstOrDefault(m => m.Span.Start <= offset && offset <= m.Span.End);
@@ -804,7 +839,8 @@ namespace Antril.Services
         /// outline, and what it holds is in its place.
         /// </summary>
         private IEnumerable<DocumentSymbol> Named(MemberDecl member) =>
-            Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
+            member.Span.Start >= SourceEnd ? []
+                : Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
 
         private IEnumerable<DocumentSymbol> Outlined(MemberDecl member)
         {
@@ -859,7 +895,7 @@ namespace Antril.Services
             string text = source.Text;
             void Add(int offset, int length, SemanticKind kind, SemanticModifiers modifiers = SemanticModifiers.None)
             {
-                if (length > 0 && offset >= 0 && offset + length <= text.Length)
+                if (length > 0 && offset >= 0 && offset + length <= SourceEnd)
                     list.Add(new SemanticToken(offset, length, kind, modifiers));
             }
             // `A.B.C`: the namespaces, then the last name as what it is.
