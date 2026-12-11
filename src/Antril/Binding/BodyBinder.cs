@@ -533,7 +533,28 @@ namespace Antril.Binding
             return null;
         }
 
-        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag, record: !speculative);
+        private H.HirType? Resolve(TypeSyntax syntax) => syntax is ViewTypeSyntax view ? ViewType(view) : binder.ResolveType(syntax, scope, bag, record: !speculative);
+
+        /// <summary>
+        /// <c>$type(x)</c>: the type of <c>x</c>; <c>$element(items)</c>: what a loop over <c>items</c> gives (bound on a
+        /// trial: the code around says what is wrong with them).
+        /// </summary>
+        private H.HirType ViewType(ViewTypeSyntax view)
+        {
+            var probe = Probe();
+            var of = probe.Expression(view.Of, null);
+            if (IsError(of.Type))
+                return ErrorType;
+            if (!view.Element)
+                return of.Type;
+            if (of.Type is H.ArrayType array)
+                return array.Element;
+            var iterator = probe.MemberCall(of, "Iterator", [], view.Of.Span, view.Of.Span);
+            if (!IsError(iterator.Type) && !probe.bag.HasErrors && probe.PropertyRead(iterator, "Current", view.Of.Span) is { } current && !probe.bag.HasErrors)
+                return current.Type;
+            Error("AN2401", $"`@each` goes over a list, an array or what has an `Iterator()`, not a `{Show(of.Type)}`", view.Of.Span);
+            return ErrorType;
+        }
 
         // ── Statements ─────────────────────────────────────
 
@@ -858,7 +879,12 @@ namespace Antril.Binding
             }
             if (local.IsConst && !IsError(type))
                 return LocalConstantDeclaration(local, type);
-            H.Expr? value = local.Initializer is { } initializer ? Convert(Expression(initializer, type), type, initializer.Span) : null;
+            // A view's locals come from `any` values: they are cast to what they are (a nullable type's value: to its
+            // type, then made nullable).
+            H.Expr? value = local.Initializer is not { } initializer ? null
+                : local.Type is ViewTypeSyntax && type is H.NullableType { Inner: var inner } && !IsError(type)
+                    ? Convert(Convert(Expression(initializer, inner), inner, initializer.Span, explicitly: true), type, initializer.Span)
+                : Convert(Expression(initializer, type), type, initializer.Span, explicitly: local.Type is ViewTypeSyntax);
             int index = Declare(local.Name, type, local.NameSpan);
             if (value is null && !IsError(type) && !Zeroable(type))
                 Error("AN2016", $"`{local.Name}` needs a value: a `{Show(type)}` has no default", local.NameSpan);

@@ -36,13 +36,17 @@ namespace Antril.Services
         /// parsed again (<see cref="Parsed"/>); of the other files only the declarations are bound (and generic code), since
         /// the analysis keeps only what is in <paramref name="document"/>.
         /// </summary>
-        public AntrilAnalysis Analyze(SourceText document, IReadOnlyList<SourceText>? others = null, string assemblyName = "Program")
+        /// <param name="views">What views' code needs after parsing (their classes joined with the classes of their names), as compiling does.</param>
+        public AntrilAnalysis Analyze(SourceText document, IReadOnlyList<SourceText>? others = null, string assemblyName = "Program",
+            Func<CompilationUnit[], DiagnosticBag, CompilationUnit[]>? views = null)
         {
             var watch = Stopwatch.StartNew();
             var sources = (others ?? []).Where(o => o.Path != document.Path).Prepend(document).ToArray();
             var diagnostics = new DiagnosticBag();
             var bags = new DiagnosticBag[sources.Length];
             var (units, table) = Parser.ParseAll(sources, bags, References, diagnostics, parallel: false, Parsed);
+            if (views is not null)
+                units = views(units, diagnostics);
             Parsed.Keep(sources.Select(s => s.Path));
             // A file found parsed is the text it was parsed from (what the diagnostics and the recorded spans name).
             document = units[0].Source;

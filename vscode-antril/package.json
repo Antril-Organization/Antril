@@ -58,6 +58,16 @@
         "injectTo": [
           "source.queen"
         ]
+      },
+      {
+        "scopeName": "antril.weave-code",
+        "path": "./syntaxes/antril-in-weave.tmLanguage.json",
+        "injectTo": [
+          "text.html.weave"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.weave-code": "antril"
+        }
       }
     ],
     "snippets": [

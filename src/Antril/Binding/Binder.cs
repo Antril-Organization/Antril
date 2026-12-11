@@ -3858,7 +3858,8 @@ namespace Antril.Binding
         /// the program uses of them becomes type and member references, which <see cref="Larva.Hir.Linking.HirLinker"/>
         /// resolves when the program is linked with them.
         /// </summary>
-        public static AntrilResult Compile(IEnumerable<SourceText> sources, IReadOnlyList<H.HirAssembly> references, string assemblyName = "Program", bool parallel = true, IEnumerable<H.HirResource>? resources = null, IEnumerable<string>? externalAssemblies = null, AntrilOptions? options = null)
+        public static AntrilResult Compile(IEnumerable<SourceText> sources, IReadOnlyList<H.HirAssembly> references, string assemblyName = "Program", bool parallel = true, IEnumerable<H.HirResource>? resources = null, IEnumerable<string>? externalAssemblies = null, AntrilOptions? options = null,
+            Func<CompilationUnit[], DiagnosticBag, CompilationUnit[]>? views = null)
         {
             var timings = new Dictionary<string, long>();
             var watch = Stopwatch.StartNew();
@@ -3871,6 +3872,13 @@ namespace Antril.Binding
             timings["parse"] = watch.ElapsedMilliseconds;
             if (diagnostics.HasErrors)
                 return new AntrilResult { Assembly = null, Diagnostics = diagnostics, Units = units, Timings = timings };
+            // Views: their code joins their classes (each class's members and the view's in one declaration).
+            if (views is not null)
+            {
+                units = views(units, diagnostics);
+                if (diagnostics.HasErrors)
+                    return new AntrilResult { Assembly = null, Diagnostics = diagnostics, Units = units, Timings = timings };
+            }
             // Variadic templates: one ordinary generic declaration per pack size the program uses.
             // `derive` functions: a copy in every type that implements their interface. Then variadic templates: one
             // ordinary generic declaration per pack size the program uses.

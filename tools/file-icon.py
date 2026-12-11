@@ -1,11 +1,11 @@
-"""Draws the icon of Antril's files (.ant) as SVG, as Larva draws the icons of its own files: a white page with its
-corner folded, and on its lower left a tile in Antril's crimson with the ant drawn in fine white lines.
+"""Draws the icon of Antril's files (.ant) as SVG, as Larva draws the icons of its own files: the ant in Antril's
+crimson, on a white page with its corner folded and by itself.
 
     python -I tools/file-icon.py
 
 Writes src/Antril/ant-file.svg (the page) and vscode-antril/images/ant-file.svg (the tile alone: what 16 to 24 pixels
 show), then src/Antril/ant-file.ico and .icns with Larva's tools/icons.py. Larva's working copy is next to this one
-(../Larva), as tools/publish-pack.ps1 expects too.
+(../Larva), as tools/publish-pack.ps1 expects too, or where LARVA_ROOT says.
 """
 import importlib.util
 import os
@@ -14,13 +14,13 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-LARVA_TOOLS = os.path.join(os.path.dirname(ROOT), "Larva", "tools")
+LARVA_TOOLS = os.path.join(os.environ.get("LARVA_ROOT") or os.path.join(os.path.dirname(ROOT), "Larva"), "tools")
 
 spec = importlib.util.spec_from_file_location("larva_file_icons", os.path.join(LARVA_TOOLS, "file-icons.py"))
 icons = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(icons)
 
-CRIMSON = ("#E8294F", "#A80F2C")
+CRIMSON = "#E0243F"
 
 
 def mark_ant(small=False):
@@ -40,8 +40,8 @@ def mark_ant(small=False):
 
 
 def main():
-    page = icons.page(CRIMSON, "#FFFFFF", mark_ant, None)
-    small = icons.alone(CRIMSON, "#FFFFFF", mark_ant, None)
+    page = icons.page(CRIMSON, mark_ant)
+    small = icons.alone(CRIMSON, mark_ant)
     targets = {
         os.path.join(ROOT, "src", "Antril", "ant-file.svg"): page,
         os.path.join(ROOT, "src", "Antril", "ant-file-small.svg"): small,

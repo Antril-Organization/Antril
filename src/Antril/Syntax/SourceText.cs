@@ -22,6 +22,12 @@ namespace Antril.Syntax
         public string Text { get; }
         public string Path { get; }
 
+        /// <summary>
+        /// Where code the pack wrote for a view (a .view file's members) starts: from there types may be named by an
+        /// expression's, <c>$type(expr)</c> and <c>$element(collection)</c>, which nobody writes by hand.
+        /// </summary>
+        public int ViewFrom { get; init; } = int.MaxValue;
+
         public static SourceText FromFile(string path) => new(File.ReadAllText(path), path);
 
         public string this[TextSpan span] => Text.Substring(span.Start, Math.Min(span.Length, Text.Length - span.Start));

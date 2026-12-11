@@ -1,0 +1,6 @@
+{
+  "scopeName": "antril.weave-code",
+  "comment": "The code in a .weave's braces is Antril's unless the file says another @language.",
+  "injectionSelector": "L:meta.embedded.weave-code - meta.weave.language.other",
+  "patterns": [{ "include": "source.antril" }]
+}

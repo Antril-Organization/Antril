@@ -177,6 +177,12 @@ namespace Antril.Syntax
 
     public sealed record VoidTypeSyntax(TextSpan Span) : TypeSyntax(Span);
 
+    /// <summary>
+    /// In code written for a view: the type of <see cref="Of"/> (<c>$type(x)</c>), or of its elements when
+    /// <see cref="Element"/> (<c>$element(items)</c>: what a loop over it gives). Bound where it stands, with its locals.
+    /// </summary>
+    public sealed record ViewTypeSyntax(Expr Of, bool Element, TextSpan Span) : TypeSyntax(Span);
+
     public sealed record NamedTypeSyntax(QualifiedName Name, TypeSyntax[] Arguments, TextSpan Span) : TypeSyntax(Span);
 
     public sealed record ArrayTypeSyntax(TypeSyntax Element, int Rank, TextSpan Span) : TypeSyntax(Span);
