@@ -879,16 +879,30 @@ namespace Antril.Binding
             }
             if (local.IsConst && !IsError(type))
                 return LocalConstantDeclaration(local, type);
-            // A view's locals come from `any` values: they are cast to what they are (a nullable type's value: to its
-            // type, then made nullable).
             H.Expr? value = local.Initializer is not { } initializer ? null
                 : local.Type is ViewTypeSyntax && type is H.NullableType { Inner: var inner } && !IsError(type)
-                    ? Convert(Convert(Expression(initializer, inner), inner, initializer.Span, explicitly: true), type, initializer.Span)
+                    ? ViewLocalConversion(Expression(initializer, inner), type, inner, initializer.Span)
                 : Convert(Expression(initializer, type), type, initializer.Span, explicitly: local.Type is ViewTypeSyntax);
             int index = Declare(local.Name, type, local.NameSpan);
             if (value is null && !IsError(type) && !Zeroable(type))
                 Error("AN2016", $"`{local.Name}` needs a value: a `{Show(type)}` has no default", local.NameSpan);
             return new H.LocalStmt(index, value ?? new H.DefaultExpr(type));
+        }
+
+        // View locals arrive as boxed values. Unwrap and unbox only when the input holds a value.
+        private H.Expr ViewLocalConversion(H.Expr value, H.HirType target, H.HirType inner, TextSpan span)
+        {
+            if (value is H.LiteralExpr { Value: H.NullConstant } || value.Type == target)
+                return Convert(value, target, span);
+            if (value.Type is not H.NullableType)
+                return Convert(Convert(value, inner, span, explicitly: true), target, span);
+
+            int spilled = Declare($"$view{locals.Count}", value.Type, default);
+            var temp = new H.LocalExpr(spilled, value.Type);
+            var isNull = new H.BinaryExpr(H.BinaryOp.Equal, temp, new H.LiteralExpr(new H.NullConstant(), temp.Type), H.HirType.Bool);
+            var present = Convert(Convert(temp, inner, span, explicitly: true), target, span);
+            return new H.BlockExpr([new H.LocalStmt(spilled, value)],
+                new H.ConditionalExpr(isNull, new H.LiteralExpr(new H.NullConstant(), target), present, target), target);
         }
 
         /// <summary>

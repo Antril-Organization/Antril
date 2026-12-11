@@ -15,7 +15,7 @@ namespace Antril.Pack
     internal sealed class AntrilViews
     {
         /// <summary>Where a piece of the view went in the code written for it.</summary>
-        private readonly record struct Segment(int Written, int InView, int Length);
+        private readonly record struct Segment(int Written, int InView, int Length, bool Inference);
 
         /// <summary>The code written for a view, in its own source or at the end of its class's file.</summary>
         private sealed class Written
@@ -27,19 +27,27 @@ namespace Antril.Pack
             public required string Namespace { get; init; }
             public required string Class { get; init; }
             /// <summary>The source the view's code is in (its own, or its class's file with the code at its end).</summary>
-            public required SourceText Source { get; init; }
+            public required SourceText Source { get; set; }
         }
 
         private readonly List<Written> written = [];
-        private readonly Dictionary<SourceText, Written> bySource = new(ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<SourceText, List<Written>> bySource = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>
         /// Sources with the views' code: a view whose class is declared in one of <paramref name="sources"/> is written at
         /// the end of that file; the others are sources of their own (named by the view).
         /// </summary>
-        public List<SourceText> Sources(List<SourceText> sources, JsonArray views)
+        public List<SourceText> Sources(List<SourceText> sources, JsonArray views, IReadOnlyList<Larva.Hir.HirAssembly> references)
         {
             var result = new List<SourceText>(sources);
+            var originals = sources.ToArray();
+            var (units, _) = Parser.ParseAll(originals, new DiagnosticBag[originals.Length], references, new DiagnosticBag(), parallel: false);
+            var declarations = units.Select(unit =>
+            {
+                var classes = new List<(TypeDecl Type, string Namespace)>();
+                Collect(unit.Members, "", classes);
+                return classes;
+            }).ToArray();
             foreach (var view in views)
             {
                 if (view is not JsonObject v)
@@ -47,21 +55,27 @@ namespace Antril.Pack
                 string path = v["path"]!.GetValue<string>();
                 string className = v["class"]!.GetValue<string>();
                 string ns = v["namespace"]?.GetValue<string>() ?? "";
-                int index = result.FindIndex(s => !bySource.ContainsKey(s) && Declares(s.Text, className, ns));
+                int index = Array.FindIndex(declarations, types => types.Any(t => Matches(t, className, ns)));
                 var builder = new Writer(v["text"]?.GetValue<string>() ?? "");
                 if (index >= 0)
                 {
                     var code = result[index];
                     string prefix = code.Text + (code.Text.EndsWith('\n') ? "" : "\n") + "\n";
                     builder.Start(prefix.Length);
-                    Write(builder, v, className, ns, inherits: false);
-                    var source = new SourceText(prefix + builder.Text, code.Path) { ViewFrom = prefix.Length };
+                    Write(builder, v, className, ns);
+                    var source = new SourceText(prefix + builder.Text, code.Path) { ViewFrom = Math.Min(code.ViewFrom, code.Text.Length) };
+                    if (bySource.Remove(code, out var earlier))
+                    {
+                        foreach (var entry in earlier)
+                            entry.Source = source;
+                        bySource.Add(source, earlier);
+                    }
                     result[index] = source;
-                    Record(source, path, builder, prefix.Length, ns, className);
+                    Record(source, path, builder, code.Text.Length, ns, className);
                 }
                 else
                 {
-                    Write(builder, v, className, ns, inherits: true);
+                    Write(builder, v, className, ns);
                     var source = new SourceText(builder.Text, path) { ViewFrom = 0 };
                     result.Add(source);
                     Record(source, path, builder, 0, ns, className);
@@ -74,40 +88,50 @@ namespace Antril.Pack
         {
             var entry = new Written { ViewPath = path, View = new SourceText(builder.View, path), From = from, Segments = builder.Segments, Namespace = ns, Class = className, Source = source };
             written.Add(entry);
-            bySource[source] = entry;
+            if (!bySource.TryGetValue(source, out var entries))
+                bySource.Add(source, entries = []);
+            entries.Add(entry);
         }
 
-        /// <summary>Whether <paramref name="text"/> may declare <paramref name="className"/> (the units say for sure).</summary>
-        private static bool Declares(string text, string className, string ns) =>
-            Regex.IsMatch(text, @"\bclass\s+" + Regex.Escape(className) + @"\b") && (ns.Length == 0 || text.Contains(ns, StringComparison.Ordinal));
+        private static bool Matches((TypeDecl Type, string Namespace) declaration, string className, string ns) =>
+            declaration.Type.Kind is TypeKind.Class or TypeKind.BaseClass or TypeKind.RecordClass
+            && declaration.Type.Name == className && declaration.Namespace == ns;
 
         /// <summary>Joins each view's class with the class of its name in the same file (the view's members added to it).</summary>
         public CompilationUnit[] Join(CompilationUnit[] units, DiagnosticBag diagnostics)
         {
             for (int u = 0; u < units.Length; u++)
             {
-                if (Find(units[u].Source) is not { } view || view.From == 0)
-                    continue;
                 var unit = units[u];
-                var found = new List<(TypeDecl Type, string Namespace)>();
-                Collect(unit.Members, "", found);
-                var mine = found.Where(f => f.Type.Name == view.Class && f.Namespace == view.Namespace).ToList();
-                var theirs = mine.FirstOrDefault(f => f.Type.Span.Start < view.From).Type;
-                var generated = mine.FirstOrDefault(f => f.Type.Span.Start >= view.From).Type;
-                if (theirs is null || generated is null)
+                var entries = Find(unit.Source);
+                int from = entries.Count > 0 ? entries[0].From : 0;
+                if (from == 0)
                     continue;
-                // The class's base stays: a class without one becomes a component.
-                var joined = theirs with
+                var members = unit.Members;
+                for (int i = 0; i < entries.Count; i++)
                 {
-                    Members = [.. theirs.Members, .. generated.Members],
-                    Bases = theirs.Bases.Length > 0 ? theirs.Bases : generated.Bases,
-                };
-                var members = Replace(unit.Members, theirs, joined, generated);
+                    var view = entries[i];
+                    int end = i + 1 < entries.Count ? entries[i + 1].From : unit.Source.Text.Length;
+                    var found = new List<(TypeDecl Type, string Namespace)>();
+                    Collect(members, "", found);
+                    var mine = found.Where(f => Matches(f, view.Class, view.Namespace)).ToList();
+                    var theirs = mine.FirstOrDefault(f => f.Type.Span.Start < from).Type;
+                    var generated = mine.FirstOrDefault(f => f.Type.Span.Start >= view.From && f.Type.Span.Start < end).Type;
+                    if (theirs is null || generated is null)
+                        continue;
+                    var joined = theirs with
+                    {
+                        Members = [.. theirs.Members, .. generated.Members],
+                        Bases = theirs.Bases.Length == 0 ? generated.Bases : theirs.Bases,
+                        ViewBase = theirs.Bases.Length == 0 ? null : generated.Bases.FirstOrDefault(),
+                    };
+                    members = Replace(members, theirs, joined, generated);
+                }
                 // An import the file has already is not repeated.
                 var imports = new List<ImportDirective>();
                 foreach (var import in unit.Imports)
                 {
-                    bool repeated = import.Span.Start >= view.From && import.Alias is null && import.Picked is null
+                    bool repeated = import.Span.Start >= from && import.Alias is null && import.Picked is null
                         && imports.Any(i => i.Name.ToString() == import.Name.ToString() && i.Alias is null && i.Picked is null);
                     if (!repeated)
                         imports.Add(import);
@@ -150,9 +174,13 @@ namespace Antril.Pack
         /// The view whose code <paramref name="source"/> has: the source written for it, or one parsed from the same text
         /// (an editor's analysis may reuse the text an earlier one parsed).
         /// </summary>
-        private Written? Find(SourceText source) =>
-            bySource.TryGetValue(source, out var view) ? view
-            : written.FirstOrDefault(w => string.Equals(w.Source.Path, source.Path, StringComparison.OrdinalIgnoreCase) && w.Source.Text == source.Text);
+        private IReadOnlyList<Written> Find(SourceText source)
+        {
+            if (bySource.TryGetValue(source, out var entries))
+                return entries;
+            var matching = written.FirstOrDefault(w => SamePath(w.Source.Path, source.Path) && w.Source.Text == source.Text);
+            return matching is null ? [] : bySource[matching.Source];
+        }
 
         /// <summary>Where a diagnostic is: in the view (its file, line and column) when it is in a view's code.</summary>
         public (string File, int Line, int Column)? InView(Diagnostic diagnostic) =>
@@ -165,7 +193,7 @@ namespace Antril.Pack
         /// </summary>
         private (Written View, int Offset, int Line, int Column)? ToView(SourceText source, int offset, bool exact = false)
         {
-            if (Find(source) is not { } view || offset < view.From)
+            if (Find(source).LastOrDefault(w => w.From <= offset) is not { } view)
                 return null;
             int? inView = exact ? null : 0;
             foreach (var segment in view.Segments)
@@ -193,7 +221,7 @@ namespace Antril.Pack
             written.FirstOrDefault(w => SamePath(w.ViewPath, viewPath))?.Source;
 
         /// <summary>Where the view's code starts in <paramref name="source"/> (its length when it has no view's code).</summary>
-        public int CodeFrom(SourceText source) => Find(source)?.From ?? source.Text.Length;
+        public int CodeFrom(SourceText source) => Math.Min(source.ViewFrom, source.Text.Length);
 
         /// <summary>Where <paramref name="offset"/> of a view is in the code written for it, when it is in a piece of code.</summary>
         public int? ToCode(string viewPath, int offset)
@@ -201,7 +229,7 @@ namespace Antril.Pack
             if (written.FirstOrDefault(w => SamePath(w.ViewPath, viewPath)) is not { } view)
                 return null;
             foreach (var segment in view.Segments)
-                if (segment.InView <= offset && offset <= segment.InView + segment.Length)
+                if (!segment.Inference && segment.InView <= offset && offset <= segment.InView + segment.Length)
                     return segment.Written + (offset - segment.InView);
             return null;
         }
@@ -221,7 +249,7 @@ namespace Antril.Pack
                 return (path, line, character);
             if (ToView(view.Source, offset, exact) is not { } at)
                 return null;
-            return (view.ViewPath, at.Line - 1, at.Column - 1);
+            return (at.View.ViewPath, at.Line - 1, at.Column - 1);
         }
 
         /// <summary>Where a view's line and character (0-based) are in the code written for it, when in a piece of code.</summary>
@@ -272,9 +300,9 @@ namespace Antril.Pack
             }
 
             /// <summary>A piece of the view (at <paramref name="at"/> in it), as it is.</summary>
-            public Writer Piece(string code, int at)
+            public Writer Piece(string code, int at, bool inference = false)
             {
-                Segments.Add(new Segment(start + text.Length, at, code.Length));
+                Segments.Add(new Segment(start + text.Length, at, code.Length, inference));
                 text.Append(code);
                 return this;
             }
@@ -286,7 +314,7 @@ namespace Antril.Pack
 
         private static int Int(JsonNode? node) => node?.GetValue<int>() ?? 0;
 
-        private static void Write(Writer w, JsonObject view, string className, string ns, bool inherits)
+        private static void Write(Writer w, JsonObject view, string className, string ns)
         {
             foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
                 w.Line($"import {import};");
@@ -331,11 +359,11 @@ namespace Antril.Pack
                 string target = Str(f["text"]);
                 if (Str(f["coerce"]) == "no")
                 {
-                    w.Put("$type(").Piece(target, at).Put(") viewNew = viewValue; ");
+                    w.Put("$type(").Piece(target, at, inference: true).Put(") viewNew = viewValue; ");
                 }
                 else
                 {
-                    w.Put("$type(").Piece(target, at).Put(") viewNew = System.Web.Components.Component.ViewCoerce(viewValue, ").Piece(target, at).Put("); ");
+                    w.Put("$type(").Piece(target, at, inference: true).Put(") viewNew = System.Web.Components.Component.ViewCoerce(viewValue, ").Piece(target, at).Put("); ");
                 }
                 w.Piece(target, at).Put(" = viewNew; return;");
             });
@@ -346,7 +374,7 @@ namespace Antril.Pack
             Method(w, "ViewSet(i32 viewId, System.Web.Components.Component viewChild, any? viewValue)", "", fragments, "set", (f, at) =>
             {
                 string tag = Str(f["tag"]), member = Str(f["member"]);
-                w.Put("$type(((").Piece(tag, Int(f["tagStart"])).Put(")viewChild).").Piece(member, at).Put(") viewNew = viewValue; ((")
+                w.Put("$type(((").Piece(tag, Int(f["tagStart"]), inference: true).Put(")viewChild).").Piece(member, at, inference: true).Put(") viewNew = viewValue; ((")
                     .Piece(tag, Int(f["tagStart"])).Put(")viewChild).").Piece(member, at).Put(" = viewNew; return;");
             });
             Method(w, "ViewEmitter(i32 viewId, System.Web.Components.Component viewChild) : System.Web.Components.Emitter", "return new System.Web.Components.Emitter();", fragments, "emitter", (f, at) =>

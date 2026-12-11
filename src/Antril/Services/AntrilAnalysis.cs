@@ -104,21 +104,25 @@ namespace Antril.Services
 
         public string Text => source.Text;
 
+        private int SourceEnd => Math.Min(source.ViewFrom, source.Text.Length);
+
+        private IEnumerable<ImportDirective> SourceImports => unit.Imports.Where(i => i.Span.Start < SourceEnd);
+
         /// <summary>Where an `import` goes: the start of the line after the last one (the start of the file without any).</summary>
         public int ImportOffset
         {
             get
             {
-                if (unit.Imports.Length == 0)
+                int end = SourceImports.Select(i => Math.Min(i.Span.End, SourceEnd)).DefaultIfEmpty(-1).Max();
+                if (end < 0)
                     return 0;
-                int end = unit.Imports.Max(i => i.Span.Start + i.Span.Length);
-                int newline = source.Text.IndexOf('\n', end);
-                return newline < 0 ? source.Text.Length : newline + 1;
+                int newline = source.Text.IndexOf('\n', end, SourceEnd - end);
+                return newline < 0 ? SourceEnd : newline + 1;
             }
         }
 
         /// <summary>Whether the document imports anything yet (a first import is followed by a blank line).</summary>
-        public bool HasImports => unit.Imports.Length > 0;
+        public bool HasImports => SourceImports.Any();
 
         private H.HirType Global(H.HirType type) => Catalog.Globalize(type, program);
 
@@ -808,7 +812,8 @@ namespace Antril.Services
         /// outline, and what it holds is in its place.
         /// </summary>
         private IEnumerable<DocumentSymbol> Named(MemberDecl member) =>
-            Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
+            member.Span.Start >= SourceEnd ? []
+                : Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
 
         private IEnumerable<DocumentSymbol> Outlined(MemberDecl member)
         {
@@ -863,7 +868,7 @@ namespace Antril.Services
             string text = source.Text;
             void Add(int offset, int length, SemanticKind kind, SemanticModifiers modifiers = SemanticModifiers.None)
             {
-                if (length > 0 && offset >= 0 && offset + length <= text.Length)
+                if (length > 0 && offset >= 0 && offset + length <= SourceEnd)
                     list.Add(new SemanticToken(offset, length, kind, modifiers));
             }
             // `A.B.C`: the namespaces, then the last name as what it is.

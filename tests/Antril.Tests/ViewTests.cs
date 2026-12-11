@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using Antril.Binding;
 using Antril.Pack;
+using Antril.Syntax;
 
 namespace Antril.Tests;
 
@@ -148,6 +150,139 @@ public sealed class ViewTests : CheckedTest
         Check("the error is in the view, at the member", diagnostic is not null && diagnostic["file"]!.GetValue<string>().EndsWith("Counter.weave", StringComparison.Ordinal)
             && diagnostic["line"]!.GetValue<int>() == 3 && diagnostic["column"]!.GetValue<int>() == 42
             && diagnostic["text"]!.GetValue<string>().Contains("Counter.weave(3,42): error AN2039"), Diagnostics(compiled));
+    }
+
+    [Fact]
+    public void Views_join_the_parsed_classes_and_keep_their_interfaces_and_explicit_base()
+    {
+        const string decoy = """
+            // into namespace Shop { public class First {} }
+            into namespace Shop.Other { public class First {} }
+            """;
+        const string code = """
+            import System.Web.Components;
+            into namespace Shop
+            {
+                public interface IPage {}
+                public class First : IPage {}
+                public class Second : First {}
+            }
+            """;
+        var compiled = Compile(new JsonArray(Source("Decoy.ant", decoy), Source("Both.ant", code)),
+            new JsonArray(View("First", "<p>first</p>"), View("Second", "<p>second</p>")));
+        Check("both views join their classes and compile", compiled["assembly"] is not null, Diagnostics(compiled));
+        if (compiled["assembly"] is null)
+            return;
+        var assembly = Read(compiled);
+        var first = assembly.Types.Single(t => t.FullName == "Shop.First");
+        var second = assembly.Types.Single(t => t.FullName == "Shop.Second");
+        Check("both classes receive their views", first.Methods.Any(m => m.Name == "ViewTemplate") && second.Methods.Any(m => m.Name == "ViewTemplate"));
+        Check("the first keeps its interface and second keeps its explicit superclass", first.Interfaces.Count == 1
+            && second.Base is Larva.Hir.NamedType parent && parent.Type.IsDefinition && assembly.Type(parent.Type) == first);
+    }
+
+    private JsonNode? Ask(string method, JsonObject parameters)
+    {
+        var response = language.Handle(new JsonObject { ["method"] = method, ["params"] = parameters.DeepClone() });
+        if (response["error"] is { } error)
+            throw new InvalidOperationException(error.GetValue<string>());
+        return response["result"];
+    }
+
+    [Fact]
+    public void Antril_editor_results_stay_inside_the_original_document()
+    {
+        const string code = """
+            import System;
+            into namespace Shop
+            {
+                public class Page { public: i32 Count; }
+            }
+            Main() { StringBuil; }
+            """;
+        var source = Source("Page.ant", code);
+        source["uri"] = "file:///Page.ant";
+        source["workspace"] = new JsonObject { ["references"] = new JsonArray(Core()) };
+        JsonObject Document() => new() { ["uri"] = "file:///Page.ant" };
+        Ask("lsp.analyze", source);
+        var outline = Ask("lsp.symbols", Document());
+        var tokens = Ask("lsp.tokens", Document());
+        source["views"] = new JsonArray(View("Page", "<p>{Count}</p>", Fragment("expression", "Count")));
+        Ask("lsp.analyze", source);
+        Check("only original symbols and tokens are returned", JsonNode.DeepEquals(outline, Ask("lsp.symbols", Document()))
+            && JsonNode.DeepEquals(tokens, Ask("lsp.tokens", Document())));
+        var position = Document();
+        position["line"] = 5;
+        position["character"] = "Main() { StringBuil".Length;
+        var completion = Ask("lsp.completion", position);
+        var edit = completion?["items"]?.AsArray().FirstOrDefault(i => i?["label"]?.GetValue<string>() == "StringBuilder")?["additionalTextEdits"]?[0];
+        Check("StringBuilder's import goes after the original import", edit?["range"]?["start"]?["line"]?.GetValue<int>() == 1
+            && edit["newText"]?.GetValue<string>() == "import System.Text;\n", completion?.ToJsonString());
+    }
+
+    [Fact]
+    public void Editor_requests_on_view_assignments_use_the_bound_copies()
+    {
+        const string code = "into namespace Shop { public class Page { public: i32 Count; } public class Child : System.Web.Components.Component { public: i32? Value; } }";
+        const string text = "<input bind:value={Count}><Child Value={Count}/>";
+        var assign = Fragment("assign", "Count");
+        assign["coerce"] = "no";
+        var set = Fragment("set", "Value");
+        set["member"] = "Value";
+        set["tag"] = "Child";
+        set["tagStart"] = text.IndexOf("Child", StringComparison.Ordinal);
+        var view = View("Page", text, assign, set);
+        string path = view["path"]!.GetValue<string>();
+        string source = Path.Combine(root, "Page.ant");
+        var problems = Ask("lsp.analyze", new JsonObject
+        {
+            ["path"] = path, ["uri"] = "file:///Page.weave", ["text"] = text,
+            ["workspace"] = new JsonObject { ["references"] = new JsonArray(Core()) },
+            ["others"] = new JsonArray(source), ["open"] = new JsonObject { [source] = code },
+            ["views"] = new JsonArray(view),
+        });
+        Check("view analysis succeeds", problems?.AsArray().Count == 0, problems?.ToJsonString());
+        foreach (string name in new[] { "Count", "Value" })
+        {
+            var definition = Ask("lsp.definition", new JsonObject
+            {
+                ["uri"] = "file:///Page.weave", ["line"] = 0, ["character"] = text.IndexOf(name, StringComparison.Ordinal) + 1,
+            });
+            Check($"definition of {name} goes to the source declaration", definition?["file"]?.GetValue<string>() == source, definition?.ToJsonString());
+        }
+    }
+
+    [Fact]
+    public void A_view_can_set_a_nullable_value_member_to_null_and_to_a_number()
+    {
+        const string code = """
+            import System;
+            import Shop;
+            into namespace Shop
+            {
+                public class Page {}
+                public class Child : System.Web.Components.Component { public: i32? Value = 7; }
+            }
+            Main()
+            {
+                Page page = new Page();
+                Child child = new Child();
+                page.ViewSet(0, child, null);
+                Console.WriteLine(child.Value is null);
+                page.ViewSet(0, child, 42);
+                Console.WriteLine(child.Value ?? -1);
+            }
+            """;
+        const string text = "<Child Value={number}/>";
+        var set = Fragment("set", "Value");
+        set["member"] = "Value";
+        set["tag"] = "Child";
+        set["tagStart"] = 1;
+        var views = new AntrilViews();
+        var sources = views.Sources([.. CoreLibrary.Sources, new SourceText(code, "Page.ant")], new JsonArray(View("Page", text, set)), []);
+        var compiled = AntrilCompiler.Compile(sources, [], "Page", views: views.Join);
+        string output = ProgramRun.Prints(compiled);
+        Check("the member receives both values", output == "true\n42\n", output);
     }
 
     [Fact]

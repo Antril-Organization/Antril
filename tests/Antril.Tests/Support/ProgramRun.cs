@@ -24,9 +24,10 @@ internal static class ProgramRun
     /// What Main prints on the VM; when the program does not compile, lower or check, the reason in brackets
     /// (<c>[does not compile: …]</c>), so a comparison with the expected output shows it.
     /// </summary>
-    public static string Prints(string source)
+    public static string Prints(string source) => Prints(Compile(source));
+
+    public static string Prints(AntrilResult compiled)
     {
-        var compiled = Compile(source);
         if (!compiled.Success)
             return "[does not compile: " + Said(compiled) + "]";
         LoweringResult lowered;

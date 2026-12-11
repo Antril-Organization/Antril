@@ -146,7 +146,7 @@ namespace Antril.Pack
             if (parameters["views"] is JsonArray { Count: > 0 } viewList)
             {
                 views = new AntrilViews();
-                sources = views.Sources(sources, viewList);
+                sources = views.Sources(sources, viewList, references);
             }
             var result = AntrilCompiler.Compile(sources, references, name, resources: resources.Count > 0 ? resources : null, externalAssemblies: Strings(parameters["external"]),
                 options: Options(parameters["options"]), views: views is null ? null : views.Join);
@@ -351,7 +351,7 @@ namespace Antril.Pack
                     sources.Add(new SourceText(text, file));
             }
             var views = new AntrilViews();
-            sources = views.Sources(sources, viewList);
+            sources = views.Sources(sources, viewList, ws.References);
             var document = isView ? views.SourceOf(path) : sources.FirstOrDefault(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase));
             if (document is null)
                 return [];

@@ -69,6 +69,9 @@ namespace Antril.Syntax
         /// </summary>
         public string? Implied { get; init; }
 
+        /// <summary>The view's superclass, used only when the declared bases are all interfaces.</summary>
+        internal TypeSyntax? ViewBase { get; init; }
+
         /// <summary>An extension block's extended type (<c>ext(i32 x)</c>: <c>i32</c>) and receiver name (<c>x</c>; null in <c>static ext(i32)</c>).</summary>
         public TypeSyntax? ExtensionTarget { get; init; }
         public string? ExtensionReceiver { get; init; }

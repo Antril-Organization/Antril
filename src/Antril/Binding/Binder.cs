@@ -517,9 +517,12 @@ namespace Antril.Binding
                 }
                 return;
             }
-            for (int i = 0; i < bases.Length; i++)
+            for (int i = 0; ; i++)
             {
-                var syntax = bases[i];
+                bool fallback = i == bases.Length;
+                if (i > bases.Length || fallback && (declaration.ViewBase is null || type.Interfaces.Count != bases.Length))
+                    break;
+                var syntax = fallback ? declaration.ViewBase! : bases[i];
                 // `attribute SubTag : Tag`: the base is TagAttribute when Tag is not a type of its own.
                 if (declaration.Implied is { } ending && syntax is NamedTypeSyntax { Name.Parts: [var only] } written && !only.EndsWith(ending, StringComparison.Ordinal)
                     && ResolveType(syntax, type.Scope, new DiagnosticBag()) is null)
@@ -554,7 +557,7 @@ namespace Antril.Binding
                         Error("AN1006", $"`{type.Scope.Source[syntax.Span]}` is not an integer type, `str` or a `value`: an enum's base is one of those (an enum implements no interfaces)", type.Scope.Source, syntax.Span);
                     continue;
                 }
-                if (found is { IsInterface: true })
+                if (!fallback && found is { IsInterface: true })
                 {
                     if (type.IsInterface && Extends(found, type, []))
                     {
@@ -566,7 +569,7 @@ namespace Antril.Binding
                     type.Definition.Interfaces.Add(resolved);
                     continue;
                 }
-                if (i > 0 || !type.IsClass || found is not { IsClass: true })
+                if (i > 0 && !fallback || !type.IsClass || found is not { IsClass: true })
                 {
                     Error("AN1008", type.IsClass
                         ? $"`{type.Scope.Source[syntax.Span]}` is not an interface: a class extends one class (first) and implements interfaces"
