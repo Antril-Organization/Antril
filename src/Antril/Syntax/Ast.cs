@@ -69,6 +69,12 @@ namespace Antril.Syntax
         /// </summary>
         public string? Implied { get; init; }
 
+        /// <summary>The view's superclass, used only when the declared bases are all interfaces.</summary>
+        internal TypeSyntax? ViewBase { get; init; }
+
+        /// <summary>The separate span of the view declaration whose members were joined to this type.</summary>
+        internal TextSpan? ViewSpan { get; init; }
+
         /// <summary>An extension block's extended type (<c>ext(i32 x)</c>: <c>i32</c>) and receiver name (<c>x</c>; null in <c>static ext(i32)</c>).</summary>
         public TypeSyntax? ExtensionTarget { get; init; }
         public string? ExtensionReceiver { get; init; }
@@ -176,6 +182,12 @@ namespace Antril.Syntax
     public sealed record PrimitiveTypeSyntax(TokenKind Keyword, TextSpan Span) : TypeSyntax(Span);
 
     public sealed record VoidTypeSyntax(TextSpan Span) : TypeSyntax(Span);
+
+    /// <summary>
+    /// In code written for a view: the type of <see cref="Of"/> (<c>$type(x)</c>), or of its elements when
+    /// <see cref="Element"/> (<c>$element(items)</c>: what a loop over it gives). Bound where it stands, with its locals.
+    /// </summary>
+    public sealed record ViewTypeSyntax(Expr Of, bool Element, TextSpan Span) : TypeSyntax(Span);
 
     public sealed record NamedTypeSyntax(QualifiedName Name, TypeSyntax[] Arguments, TextSpan Span) : TypeSyntax(Span);
 

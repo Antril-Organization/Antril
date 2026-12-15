@@ -118,7 +118,7 @@ public sealed class ServicesTests : CheckedTest
     private void Catalog(H.HirAssembly core)
     {
         var catalog = HirCatalog.Create(core);
-        Check("namespaces", catalog.Namespaces.SequenceEqual(["System", "System.Collections", "System.Collections.Concurrent", "System.Diagnostics", "System.IO", "System.Net", "System.Reactive", "System.Reflection", "System.Resources", "System.Runtime", "System.Runtime.InteropServices", "System.Runtime.Quoting", "System.Text", "System.Threading", "System.Threading.Tasks"]), string.Join(", ", catalog.Namespaces));
+        Check("namespaces", catalog.Namespaces.SequenceEqual(["System", "System.Collections", "System.Collections.Concurrent", "System.Diagnostics", "System.IO", "System.Net", "System.Reactive", "System.Reflection", "System.Resources", "System.Runtime", "System.Runtime.InteropServices", "System.Runtime.Quoting", "System.Text", "System.Threading", "System.Threading.Tasks", "System.Web", "System.Web.Components"]), string.Join(", ", catalog.Namespaces));
         Check("types of System.IO", catalog.TypesIn("System.IO").Select(t => t.Name).SequenceEqual(["BinaryReader", "BinaryWriter", "BufferedStream", "Directory", "EndOfStreamError", "File", "FileAccess", "FileMode",
             "FileStream", "HandleStream", "IOError", "MemoryStream", "Path", "SeekOrigin", "Stream", "StreamReader", "StreamWriter",
             "StringReader", "StringWriter", "TextReader", "TextWriter"]),

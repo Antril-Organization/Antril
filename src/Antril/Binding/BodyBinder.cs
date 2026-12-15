@@ -533,7 +533,28 @@ namespace Antril.Binding
             return null;
         }
 
-        private H.HirType? Resolve(TypeSyntax syntax) => binder.ResolveType(syntax, scope, bag, record: !speculative);
+        private H.HirType? Resolve(TypeSyntax syntax) => syntax is ViewTypeSyntax view ? ViewType(view) : binder.ResolveType(syntax, scope, bag, record: !speculative);
+
+        /// <summary>
+        /// <c>$type(x)</c>: the type of <c>x</c>; <c>$element(items)</c>: what a loop over <c>items</c> gives (bound on a
+        /// trial: the code around says what is wrong with them).
+        /// </summary>
+        private H.HirType ViewType(ViewTypeSyntax view)
+        {
+            var probe = Probe();
+            var of = probe.Expression(view.Of, null);
+            if (IsError(of.Type))
+                return ErrorType;
+            if (!view.Element)
+                return of.Type;
+            if (of.Type is H.ArrayType array)
+                return array.Element;
+            var iterator = probe.MemberCall(of, "Iterator", [], view.Of.Span, view.Of.Span);
+            if (!IsError(iterator.Type) && !probe.bag.HasErrors && probe.PropertyRead(iterator, "Current", view.Of.Span) is { } current && !probe.bag.HasErrors)
+                return current.Type;
+            Error("AN2401", $"`@each` goes over a list, an array or what has an `Iterator()`, not a `{Show(of.Type)}`", view.Of.Span);
+            return ErrorType;
+        }
 
         // ── Statements ─────────────────────────────────────
 
@@ -858,11 +879,30 @@ namespace Antril.Binding
             }
             if (local.IsConst && !IsError(type))
                 return LocalConstantDeclaration(local, type);
-            H.Expr? value = local.Initializer is { } initializer ? Convert(Expression(initializer, type), type, initializer.Span) : null;
+            H.Expr? value = local.Initializer is not { } initializer ? null
+                : local.Type is ViewTypeSyntax && type is H.NullableType { Inner: var inner } && !IsError(type)
+                    ? ViewLocalConversion(Expression(initializer, inner), type, inner, initializer.Span)
+                : Convert(Expression(initializer, type), type, initializer.Span, explicitly: local.Type is ViewTypeSyntax);
             int index = Declare(local.Name, type, local.NameSpan);
             if (value is null && !IsError(type) && !Zeroable(type))
                 Error("AN2016", $"`{local.Name}` needs a value: a `{Show(type)}` has no default", local.NameSpan);
             return new H.LocalStmt(index, value ?? new H.DefaultExpr(type));
+        }
+
+        // View locals arrive as boxed values. Unwrap and unbox only when the input holds a value.
+        private H.Expr ViewLocalConversion(H.Expr value, H.HirType target, H.HirType inner, TextSpan span)
+        {
+            if (value is H.LiteralExpr { Value: H.NullConstant } || value.Type == target)
+                return Convert(value, target, span);
+            if (value.Type is not H.NullableType)
+                return Convert(Convert(value, inner, span, explicitly: true), target, span);
+
+            int spilled = Declare($"$view{locals.Count}", value.Type, default);
+            var temp = new H.LocalExpr(spilled, value.Type);
+            var isNull = new H.BinaryExpr(H.BinaryOp.Equal, temp, new H.LiteralExpr(new H.NullConstant(), temp.Type), H.HirType.Bool);
+            var present = Convert(Convert(temp, inner, span, explicitly: true), target, span);
+            return new H.BlockExpr([new H.LocalStmt(spilled, value)],
+                new H.ConditionalExpr(isNull, new H.LiteralExpr(new H.NullConstant(), target), present, target), target);
         }
 
         /// <summary>

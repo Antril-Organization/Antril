@@ -41,12 +41,13 @@ jobs:
           path: Nest
       # Remove once Nest has a matching feature branch with the relocated standard library imports.
       - name: Adapt Nest imports for the open-world Larva checkout
-        if: steps.siblings.outputs.larva == 'feature/open-world-plugins' && steps.siblings.outputs.nest == 'prod'
+        if: steps.siblings.outputs.nest == 'prod' && (steps.siblings.outputs.larva == 'feature/open-world-plugins' || steps.siblings.outputs.larva == 'feature/web-components')
         shell: bash
         run: |
           larva_rev=$(git -C Larva rev-parse HEAD)
           nest_rev=$(git -C Nest rev-parse HEAD)
-          if [[ "$larva_rev" == aabe61b0aaef0bb1b73d72084ab6b95b4ee2c9ab && "$nest_rev" == ecf87a2431d6ce4e2882cb149f2665c145889ec1 ]]; then
+          if [[ "$nest_rev" == ecf87a2431d6ce4e2882cb149f2665c145889ec1 &&
+                ( "$larva_rev" == aabe61b0aaef0bb1b73d72084ab6b95b4ee2c9ab || "$larva_rev" == 7de2c3fe2c8b826b49cd1dded28bbcc435c18c11 ) ]]; then
             git -C Nest apply --whitespace=error-all ../Antril/.github/patches/nest-open-world-imports.patch
           fi
       - uses: actions/setup-dotnet@v4

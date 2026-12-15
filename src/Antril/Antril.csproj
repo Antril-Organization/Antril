@@ -36,10 +36,28 @@
     <None Update="language.json;ant-file.ico;ant-file.svg;ant-file.icns" CopyToOutputDirectory="Never" />
   </ItemGroup>
 
+  <!-- Keep JSON text out of MSBuild properties: backslashes in view escapes are treated as path separators on Unix. -->
+  <UsingTask TaskName="WriteAntrilDevelopmentManifest" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Template ParameterType="System.String" Required="true" />
+      <Destination ParameterType="System.String" Required="true" />
+      <Hashes ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var text = File.ReadAllText(Template).Replace("\"files\": {}", Hashes);
+        if (!File.Exists(Destination) || File.ReadAllText(Destination) != text)
+            File.WriteAllText(Destination, text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
   <!-- The pack as .NET code, for a working copy of larva (not when publishing natively). -->
   <Target Name="DevelopmentPack" AfterTargets="Build" Condition="'$(PublishAot)' != 'true'">
     <PropertyGroup>
-      <AntrilPack>$(MSBuildThisFileDirectory)..\..\artifacts\pack\Antril\</AntrilPack>
+      <AntrilPack>$(MSBuildThisFileDirectory)../../artifacts/pack/Antril/</AntrilPack>
     </PropertyGroup>
     <Copy SourceFiles="$(OutDir)Antril.dll" DestinationFolder="$(AntrilPack)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="ant-file.ico" DestinationFolder="$(AntrilPack)" SkipUnchangedFiles="true" />
@@ -49,11 +67,8 @@
     <GetFileHash Files="$(AntrilPack)ant-file.ico" Algorithm="SHA256" HashEncoding="hex">
       <Output TaskParameter="Hash" PropertyName="IconHash" />
     </GetFileHash>
-    <PropertyGroup>
-      <AntrilManifest>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)language.json'))</AntrilManifest>
-      <AntrilManifest>$(AntrilManifest.Replace('"files": {}', '"files": { "Antril.dll": "$(AntrilHash.ToLowerInvariant())", "ant-file.ico": "$(IconHash.ToLowerInvariant())" }'))</AntrilManifest>
-    </PropertyGroup>
-    <WriteLinesToFile File="$(AntrilPack)language.json" Lines="$(AntrilManifest)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteAntrilDevelopmentManifest Template="$(MSBuildThisFileDirectory)language.json" Destination="$(AntrilPack)language.json"
+      Hashes='"files": { "Antril.dll": "$(AntrilHash.ToLowerInvariant())", "ant-file.ico": "$(IconHash.ToLowerInvariant())" }' />
   </Target>
 
 </Project>

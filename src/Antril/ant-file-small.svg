@@ -1,13 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#E8294F"/>
-      <stop offset="1" stop-color="#A80F2C"/>
-    </linearGradient>
-  </defs>
-  <rect x="8" y="8" width="240" height="240" rx="48.0" fill="url(#tile)"/>
-  <rect x="9.5" y="9.5" width="237.0" height="237.0" rx="46.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="3"/>
-  <g transform="translate(53.6 53.6) scale(1.4880)" fill="none" stroke="#FFFFFF" stroke-width="11.42" stroke-linejoin="round" stroke-linecap="round">
-    <style>.fill { fill: #FFFFFF; }</style><g stroke-width="7"><path d="M46 15 L40 8 L31 7 M54 15 L60 8 L69 7"/><path d="M46 35 L37 28 L33 18 M45 40 L31 40 L18 46 M46 45 L35 56 L28 74"/><path d="M54 35 L63 28 L67 18 M55 40 L69 40 L82 46 M54 45 L65 56 L72 74"/></g><ellipse cx="50" cy="21" rx="6.5" ry="6" class="fill"/><ellipse cx="50" cy="39" rx="4.5" ry="8" class="fill"/><circle cx="50" cy="51" r="2.2" class="fill"/><ellipse cx="50" cy="69" rx="9.5" ry="14" class="fill"/>
+  <g transform="translate(12.0 12.0) scale(2.3200)" fill="none" stroke="#E0243F" stroke-width="9.05" stroke-linejoin="round" stroke-linecap="round">
+    <style>.fill { fill: #E0243F; }</style><g stroke-width="7"><path d="M46 15 L40 8 L31 7 M54 15 L60 8 L69 7"/><path d="M46 35 L37 28 L33 18 M45 40 L31 40 L18 46 M46 45 L35 56 L28 74"/><path d="M54 35 L63 28 L67 18 M55 40 L69 40 L82 46 M54 45 L65 56 L72 74"/></g><ellipse cx="50" cy="21" rx="6.5" ry="6" class="fill"/><ellipse cx="50" cy="39" rx="4.5" ry="8" class="fill"/><circle cx="50" cy="51" r="2.2" class="fill"/><ellipse cx="50" cy="69" rx="9.5" ry="14" class="fill"/>
   </g>
 </svg>

@@ -58,6 +58,16 @@
         "injectTo": [
           "source.queen"
         ]
+      },
+      {
+        "scopeName": "antril.weave-code",
+        "path": "./syntaxes/antril-in-weave.tmLanguage.json",
+        "injectTo": [
+          "text.html.weave"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.antril": "antril"
+        }
       }
     ],
     "snippets": [
@@ -125,7 +135,9 @@
     }
   },
   "devDependencies": {
-    "@vscode/vsce": "^3.2.1"
+    "@vscode/vsce": "^3.2.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
