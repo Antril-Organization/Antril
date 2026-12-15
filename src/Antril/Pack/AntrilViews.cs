@@ -91,7 +91,7 @@ namespace Antril.Pack
                     var code = result[index];
                     string prefix = code.Text + (code.Text.EndsWith('\n') ? "" : "\n") + "\n";
                     builder.Start(prefix.Length);
-                    Write(builder, v, className, ns);
+                    Write(builder, v, className, ns, standalone: false);
                     var source = new SourceText(prefix + builder.Text, code.Path) { ViewFrom = Math.Min(code.ViewFrom, code.Text.Length) };
                     if (bySource.Remove(code, out var earlier))
                     {
@@ -104,7 +104,7 @@ namespace Antril.Pack
                 }
                 else
                 {
-                    Write(builder, v, className, ns);
+                    Write(builder, v, className, ns, standalone: true);
                     var source = new SourceText(builder.Text, path) { ViewFrom = 0 };
                     result.Add(source);
                     Record(source, path, builder, 0, ns, className);
@@ -124,7 +124,7 @@ namespace Antril.Pack
 
         private static bool Matches((TypeDecl Type, string Namespace) declaration, string className, string ns) =>
             declaration.Type.Kind is TypeKind.Class or TypeKind.BaseClass or TypeKind.RecordClass
-            && declaration.Type.Name == className && declaration.Namespace == ns;
+            && declaration.Type.Generics.Length == 0 && declaration.Type.Name == className && declaration.Namespace == ns;
 
         /// <summary>Joins each view's class with the class of its name in the same file (the view's members added to it).</summary>
         public CompilationUnit[] Join(CompilationUnit[] units, DiagnosticBag diagnostics)
@@ -152,6 +152,7 @@ namespace Antril.Pack
                     {
                         Attributes = [.. theirs.Attributes, .. generated.Attributes],
                         Members = [.. theirs.Members, .. generated.Members],
+                        ViewSpan = generated.Span,
                         // The class's own bases, then the view's interfaces (`@implements`: after its base).
                         Bases = theirs.Bases.Length == 0 ? generated.Bases : [.. theirs.Bases, .. generated.Bases.Skip(1)],
                         ViewBase = theirs.Bases.Length == 0 ? null : generated.Bases.FirstOrDefault(),
@@ -345,10 +346,12 @@ namespace Antril.Pack
 
         private static int Int(JsonNode? node) => node?.GetValue<int>() ?? 0;
 
-        private static void Write(Writer w, JsonObject view, string className, string ns)
+        private static void Write(Writer w, JsonObject view, string className, string ns, bool standalone)
         {
-            foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
-                w.Line($"{ImportWord} {import};");
+            // Generated references are qualified so the defaults need not alter a joined file's name resolution.
+            if (standalone)
+                foreach (string import in new[] { "System", "System.Collections", "System.Web", "System.Web.Components" })
+                    w.Line($"{ImportWord} {import};");
             // The view's directives (larva before them: its `imports` and `base`), each as Antril writes it.
             var directives = view["directives"] is JsonArray list
                 ? [.. list.OfType<JsonObject>().Select(d => (Name: Str(d["name"]), Text: Str(d["text"]), Start: Int(d["start"])))]

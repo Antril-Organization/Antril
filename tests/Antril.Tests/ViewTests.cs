@@ -127,9 +127,9 @@ public sealed class ViewTests : CheckedTest
     [Fact]
     public void A_view_without_a_class_is_the_class_with_its_code()
     {
-        var view = View("Counter", "@code { i32 count; public: str Label = \"n\"; System.Collections.List<str> Names = new System.Collections.List<str>(); }\n" + CounterText, CounterFragments());
+        var view = View("Counter", "@code { i32 count; public: str Label = \"n\"; List<str> Names = new List<str>(); }\n" + CounterText, CounterFragments());
         string text = view["text"]!.GetValue<string>();
-        view["code"] = new JsonArray(new JsonObject { ["text"] = " i32 count; public: str Label = \"n\"; System.Collections.List<str> Names = new System.Collections.List<str>(); ", ["start"] = text.IndexOf(" i32", StringComparison.Ordinal) });
+        view["code"] = new JsonArray(new JsonObject { ["text"] = " i32 count; public: str Label = \"n\"; List<str> Names = new List<str>(); ", ["start"] = text.IndexOf(" i32", StringComparison.Ordinal) });
         foreach (var fragment in view["fragments"]!.AsArray())
             fragment!["start"] = text.IndexOf(fragment["text"]!.GetValue<string>(), text.IndexOf("<p>", StringComparison.Ordinal), StringComparison.Ordinal);
         var compiled = Compile([], new JsonArray(view));
@@ -257,6 +257,111 @@ public sealed class ViewTests : CheckedTest
             return;
         var card = Read(compiled).Types.Single(t => t.FullName == "Shop.Card");
         Check("with the view's attribute and interface", card.Attributes.Count == 1 && card.Interfaces.Count == 1, $"{card.Attributes.Count} {card.Interfaces.Count}");
+    }
+
+    [Fact]
+    public void A_non_generic_view_joins_the_non_generic_class()
+    {
+        const string code = """
+            into namespace Shop
+            {
+                public class Page<T> {}
+                public class Page { i32 Count; }
+            }
+            """;
+        var compiled = Compile(new JsonArray(Source("Both.ant", code)),
+            new JsonArray(View("Page", "<p>{Count}</p>", Fragment("expression", "Count"))));
+        Check("the view binds to the class that declares Count", compiled["assembly"] is not null, Diagnostics(compiled));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Editor_requests_find_declarations_in_view_code(bool joined)
+    {
+        const string text = "@code { i32 Count; }";
+        const string declaration = "i32 Count;";
+        var view = View("Page", text);
+        view["code"] = new JsonArray(new JsonObject { ["text"] = declaration, ["start"] = text.IndexOf(declaration, StringComparison.Ordinal) });
+        string path = view["path"]!.GetValue<string>();
+        string source = Path.Combine(root, "Page.ant");
+        const string uri = "file:///Page.weave";
+        var problems = Ask("lsp.analyze", new JsonObject
+        {
+            ["path"] = path, ["uri"] = uri, ["text"] = text,
+            ["workspace"] = new JsonObject { ["references"] = new JsonArray(Core()) },
+            ["others"] = joined ? new JsonArray(source) : new JsonArray(),
+            ["open"] = new JsonObject { [source] = "into namespace Shop { public class Page {} }" },
+            ["views"] = new JsonArray(view),
+        });
+        Check("view analysis succeeds", problems?.AsArray().Count == 0, problems?.ToJsonString());
+        int count = text.IndexOf("Count", StringComparison.Ordinal);
+        var position = new JsonObject { ["uri"] = uri, ["line"] = 0, ["character"] = count + 1 };
+        var hover = Ask("lsp.hover", position);
+        var definition = Ask("lsp.definition", position);
+        Check("hover describes the field", hover?["contents"]?["value"]?.GetValue<string>().Contains("i32 Count") == true, hover?.ToJsonString());
+        Check("definition points to the field in the view", definition?["file"]?.GetValue<string>() == path
+            && definition["line"]?.GetValue<int>() == 0 && definition["character"]?.GetValue<int>() == count, definition?.ToJsonString());
+    }
+
+    [Fact]
+    public void Joining_a_view_preserves_the_original_imports()
+    {
+        const string code = """
+            import Models;
+            into namespace Models
+            {
+                public class Component {}
+                public class Random {}
+                public class List<T> {}
+                public class Event {}
+            }
+            into namespace Shop
+            {
+                public class Page
+                {
+                    Component Item = new Component();
+                    Random Generator = new Random();
+                    List<i32> Items = new List<i32>();
+                    Event LastEvent = new Event();
+                }
+                public class Child : System.Web.Components.Component {}
+            }
+            """;
+        const string text = "<Child />";
+        var create = Fragment("create", "Child");
+        create["tag"] = "Child";
+        var compiled = Compile(new JsonArray(Source("Page.ant", code)), new JsonArray(View("Page", text, create)));
+        Check("the original types stay unambiguous and the generated factory compiles",
+            compiled["assembly"] is not null, Diagnostics(compiled));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void View_completion_includes_nested_class_type_parameters(bool joined)
+    {
+        const string declaration = "public class Rows<TItem> { public: Pick(TItem item) : TItem => item; }";
+        const string text = "@code { " + declaration + " }";
+        var view = View("Page", text);
+        view["code"] = new JsonArray(new JsonObject { ["text"] = declaration, ["start"] = text.IndexOf(declaration, StringComparison.Ordinal) });
+        string source = Path.Combine(root, "Page.ant");
+        const string uri = "file:///Page.weave";
+        var problems = Ask("lsp.analyze", new JsonObject
+        {
+            ["path"] = view["path"]!.GetValue<string>(), ["uri"] = uri, ["text"] = text,
+            ["workspace"] = new JsonObject { ["references"] = new JsonArray(Core()) },
+            ["others"] = joined ? new JsonArray(source) : new JsonArray(),
+            ["open"] = new JsonObject { [source] = "into namespace Shop { public class Page {} }" },
+            ["views"] = new JsonArray(view),
+        });
+        Check("view analysis succeeds", problems?.AsArray().Count == 0, problems?.ToJsonString());
+        var completion = Ask("lsp.completion", new JsonObject
+        {
+            ["uri"] = uri, ["line"] = 0, ["character"] = text.IndexOf("Pick(TI", StringComparison.Ordinal) + "Pick(TI".Length,
+        });
+        Check("the nested class's TItem is in completion scope",
+            completion?["items"]?.AsArray().Any(i => i?["label"]?.GetValue<string>() == "TItem") == true, completion?.ToJsonString());
     }
 
     private JsonNode? Ask(string method, JsonObject parameters)
