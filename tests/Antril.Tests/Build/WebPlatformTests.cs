@@ -1172,7 +1172,7 @@ public sealed class WebPlatformTests : CheckedTest
                     await Task.Delay(100);
                 }
             }
-            Check("with mail, signing up asks for the address only", page.Contains("name=\"email\"") && !page.Contains("name=\"password\""), page);
+            Check("with mail, signing up asks for the address only", page.Contains("name=\"email\"") && !page.Contains("name=\"password\"") && !page.Contains("name=\"name\""), page);
 
             async Task<(HttpStatusCode Code, string Page)> Send(string form, string to, params (string, string)[] fields)
             {
@@ -1188,7 +1188,14 @@ public sealed class WebPlatformTests : CheckedTest
             string code = Regex.Match(Body(mail), @"/confirm\?code=(\S+)").Groups[1].Value;
             Check("the link comes by mail", code.Length > 0, mail);
             Require();
-            async Task<bool> Enters(string password) => !(await Send("/enter", "/enter", ("email", "ana@example.com"), ("password", password), ("to", "/"))).Page.Contains("The mail or the password is not right.");
+            // true: in, with the menu of who has an account; false: told it is not right; anything else fails.
+            async Task<bool> Enters(string password)
+            {
+                var (status, answer) = await Send("/join", "/enter", ("email", "ana@example.com"), ("password", password), ("to", "/"));
+                bool refused = answer.Contains("The mail or the password is not right."), entered = answer.Contains("action=\"/leave\"");
+                Check("signing in answers one or the other", refused != entered && (refused || status == HttpStatusCode.OK), answer);
+                return entered;
+            }
 
             string finish = await http.GetStringAsync("/confirm?code=" + code);
             Check("the link opens a page to choose them", finish.Contains("ana@example.com") && finish.Contains("name=\"password\""), finish);
