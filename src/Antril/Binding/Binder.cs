@@ -2974,7 +2974,7 @@ namespace Antril.Binding
                 catch (Exception e) when (e is not OutOfMemoryException)
                 {
                     var source = method.Scope.Source;
-                    bag.Error("AN9999", $"internal error binding `{method}`: {e.Message}", source, method.Function?.NameSpan ?? method.Constructor?.HeadSpan ?? default);
+                    bag.Error("AN9999", $"the compiler failed while checking `{method}` ({e.GetType().Name}: {e.Message}): this is a bug in the compiler, not in the program; please report it with this message", source, method.Function?.NameSpan ?? method.Constructor?.HeadSpan ?? default);
                 }
             }
             if (parallel && bound.Count > 16)
