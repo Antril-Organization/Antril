@@ -45,12 +45,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # How long each test took the last time, so the shards are balanced (each run saves its own).
+      - name: Durations of the last run
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: antril-test-timings-${{ github.run_id }}
+          restore-keys: antril-test-timings-
       - name: Tests, with Nest's end to end (Nest is next to it)
         # In the repository's folder: its global.json picks the test platform. The suite runs one test at a time per process
         # (process-global runtime and console), so it runs as four processes side by side, one per core of the runner.
         working-directory: Antril
         shell: pwsh
-        run: ../Larva/tools/test-sharded.ps1 tests/Antril.Tests -Shards 4 -Configuration Debug -Results "${{ runner.temp }}/antril-tests"
+        run: ../Larva/tools/test-sharded.ps1 tests/Antril.Tests -Shards 4 -Configuration Debug -Results "${{ runner.temp }}/antril-tests" -Timings "${{ runner.temp }}/test-timings/Antril.Tests.json"
       - name: Test reports
         if: always()
         uses: actions/upload-artifact@v4
