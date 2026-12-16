@@ -139,6 +139,15 @@ public sealed class BodyBindingTests : CheckedTest
         }
     }
 
+    /// <summary>A generic type named alone in a pattern (`x is List`): one error asking for its arguments, not a failed build.</summary>
+    [Fact]
+    public void A_generic_type_named_alone_in_a_pattern_asks_for_its_arguments()
+    {
+        var result = ProgramRun.Compile("import System.Collections;\nF(any x) : bool => x is List;");
+        Check("one error names the type and asks for its arguments", result.Diagnostics.Count == 1 && result.Diagnostics[0].Code == "AN1012"
+            && result.Diagnostics[0].ToString().Contains("`List` takes 1 type argument", StringComparison.Ordinal), ProgramRun.Said(result));
+    }
+
     [Fact]
     public void An_unknown_name_in_a_pattern_is_named()
     {

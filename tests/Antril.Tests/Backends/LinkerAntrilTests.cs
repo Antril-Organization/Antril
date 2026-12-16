@@ -741,7 +741,9 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             """);
         File.WriteAllText(Path.Combine(root, "host", "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Host,\n   type: exe\n\nchunk DEPS:\n   assembly: ../Contract.dll\n");
         string[] expected = ["Hello 3 4 true", "Greets in Spanish.", "hola ana", "42", "true", "5", "Adds two numbers.", "caught angry: no", "2", "1100000", "true", "true", "true"];
-        var (otherCode, otherText) = Larva("build", Path.Combine(root, "other", "project.queen"));
+        // -O0: this plugin is only built to be refused. With `gc: refcount`, LLVM's optimizing passes take minutes on
+        // System.Core (447 s at -O3 against 12 s at -O0 on 2026-12-16; the roadmap's R19), which was 9 of this test's 11 minutes.
+        var (otherCode, otherText) = Larva("build", "-O0", Path.Combine(root, "other", "project.queen"));
         Check("a plugin built for another GC builds (and is refused when loaded)", otherCode == 0, otherText.Trim());
         foreach (var (pluginBackend, hostBackend) in new[] { ("x64", "x64"), ("llvm", "llvm"), ("x64", "llvm") })
         {

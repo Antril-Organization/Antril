@@ -46,7 +46,13 @@ namespace Antril.Pack
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                return new JsonObject { ["error"] = e is LanguageException ? e.Message : e.ToString() };
+                // A bug of the compiler is one line for the person (the whole exception with LARVA_DEBUG), never a stack trace.
+                return new JsonObject
+                {
+                    ["error"] = e is LanguageException ? e.Message
+                        : Environment.GetEnvironmentVariable("LARVA_DEBUG") is { Length: > 0 } ? e.ToString()
+                        : $"internal error of the Antril compiler ({e.GetType().Name}: {e.Message}). This is a bug in the compiler, not in the program: please report it with this message",
+                };
             }
         }
 

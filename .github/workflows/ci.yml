@@ -39,17 +39,6 @@ jobs:
           repository: Antril-Organization/Nest
           ref: ${{ steps.siblings.outputs.nest }}
           path: Nest
-      # Remove once Nest has a matching feature branch with the relocated standard library imports.
-      - name: Adapt Nest imports for the open-world Larva checkout
-        if: steps.siblings.outputs.nest == 'prod' && (steps.siblings.outputs.larva == 'feature/open-world-plugins' || steps.siblings.outputs.larva == 'feature/web-components')
-        shell: bash
-        run: |
-          larva_rev=$(git -C Larva rev-parse HEAD)
-          nest_rev=$(git -C Nest rev-parse HEAD)
-          if [[ "$nest_rev" == ecf87a2431d6ce4e2882cb149f2665c145889ec1 &&
-                ( "$larva_rev" == aabe61b0aaef0bb1b73d72084ab6b95b4ee2c9ab || "$larva_rev" == 7de2c3fe2c8b826b49cd1dded28bbcc435c18c11 ) ]]; then
-            git -C Nest apply --whitespace=error-all ../Antril/.github/patches/nest-open-world-imports.patch
-          fi
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
@@ -57,6 +46,15 @@ jobs:
         with:
           node-version: "24"
       - name: Tests, with Nest's end to end (Nest is next to it)
-        # In the repository's folder: its global.json picks the test platform.
+        # In the repository's folder: its global.json picks the test platform. The suite runs one test at a time per process
+        # (process-global runtime and console), so it runs as four processes side by side, one per core of the runner.
         working-directory: Antril
-        run: dotnet test --project tests/Antril.Tests -c Debug
+        shell: pwsh
+        run: ../Larva/tools/test-sharded.ps1 tests/Antril.Tests -Shards 4 -Configuration Debug -Results "${{ runner.temp }}/antril-tests"
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antril-test-reports
+          path: ${{ runner.temp }}/antril-tests
+          if-no-files-found: ignore
