@@ -246,4 +246,36 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
     [Fact]
     public void A_side_on_a_conversion_is_one_diagnostic() =>
         Refused("`left` on a conversion", "public value M { public: i64 c; left op (i64)(M m) => m.c; }", "AN0025", "`left` and `right`");
+
+    /// <summary>
+    /// What another language writes (`function`, `let`, `for`, `while`, `foreach`) is said the way Antril writes it, once,
+    /// and a `;` missing at the end of a line is said right after the line's last token, not on the next line.
+    /// </summary>
+    [Fact]
+    public void Another_languages_forms_say_how_Antril_writes_them()
+    {
+        (string Source, string Code, string Says, string What)[] cases =
+        [
+            ("function F() { }", "AN0044", "Antril has no `function`", "`function`"),
+            ("fn F() { }", "AN0044", "Antril has no `fn`", "`fn`"),
+            ("def F() { }", "AN0044", "Antril has no `def`", "`def`"),
+            ("F() { let x = 1; }", "AN0044", "`var x = 1;`", "`let`"),
+            ("F() { let mut x: i32 = 1; }", "AN0044", "Antril has no `let`", "`let mut` with a type"),
+            ("F() { for (i32 i = 0; i < 3; i++) { } }", "AN0044", "`loop (i32 i = 0..n)", "`for`"),
+            ("F(i32[] a) { foreach (i32 x in a) { } }", "AN0044", "`loop (T item in items)", "`foreach`"),
+            ("F() { while (true) { } }", "AN0044", "`loop (condition)", "`while`"),
+        ];
+        foreach (var (source, code, says, what) in cases)
+        {
+            var result = ProgramRun.Compile(source);
+            string all = ProgramRun.Said(result);
+            Check($"{code}: {what}", result.Diagnostics.Count == 1 && result.Diagnostics[0].Code == code && all.Contains(says, StringComparison.Ordinal), all);
+        }
+        var missing = ProgramRun.Compile("F()\n{\n    i32 x = 1\n    i32 y = 2;\n}");
+        Check("a `;` missing at a line's end: said after that line's last token", missing.Diagnostics.Count == 1
+            && missing.Diagnostics[0].Source.LineColumn(missing.Diagnostics[0].Span.Start) == (4, 14)
+            && missing.Diagnostics[0].Message.Contains("after '1'", StringComparison.Ordinal), ProgramRun.Said(missing));
+        var bare = ProgramRun.Compile("F()\n{\n    return\n}");
+        Check("a `return` with nothing after it: only its `;` is missing", bare.Diagnostics.Count == 1 && bare.Diagnostics[0].Message.Contains("after 'return'", StringComparison.Ordinal), ProgramRun.Said(bare));
+    }
 }

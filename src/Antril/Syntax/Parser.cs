@@ -180,6 +180,12 @@ namespace Antril.Syntax
         {
             if (At(kind))
                 return Next();
+            // What is missing at the end of a line (`;` most often) is said where it goes: right after the token before it.
+            if (position > 0 && kind is TokenKind.Semicolon or TokenKind.CloseParen or TokenKind.CloseBracket && OnLaterLine(Previous, Current))
+            {
+                Error("AN0010", $"expected {what} after {Previous}", new TextSpan(Previous.Span.End, 0));
+                return new Token(kind, new TextSpan(Previous.Span.End, 0), "");
+            }
             Error("AN0010", $"expected {what}, found {Current}", Current.Span);
             return new Token(kind, new TextSpan(Current.Span.Start, 0), "");
         }
@@ -213,6 +219,10 @@ namespace Antril.Syntax
         private TextSpan From(int startToken) => TextSpan.FromBounds(tokens[startToken].Span.Start, Previous.Span.End);
 
         private static bool Adjacent(Token a, Token b) => a.Span.End == b.Span.Start;
+
+        /// <summary>Whether a line ends between <paramref name="a"/> and <paramref name="b"/>.</summary>
+        private bool OnLaterLine(Token a, Token b) =>
+            b.Span.Start > a.Span.End && source.Text.AsSpan(a.Span.End, Math.Min(b.Span.Start, source.Text.Length) - a.Span.End).Contains('\n');
 
         /// <summary>Runs <paramref name="attempt"/>; on failure (null or errors) restores the position and drops its diagnostics.</summary>
         private T? Try<T>(Func<T?> attempt) where T : class
@@ -603,7 +613,10 @@ namespace Antril.Syntax
             var nameToken = Expect(TokenKind.Identifier, "a name");
             if (At(TokenKind.OpenParen))
             {
-                Error("AN0020", $"functions are declared as `{nameToken.Text}(…) : {source[type.Span]}`: the return type goes after the parameters", type.Span);
+                if (type is NamedTypeSyntax { Name.Parts: [var word], Arguments.Length: 0 } && word is "function" or "fn" or "def" or "fun" or "sub" or "proc")
+                    Error("AN0044", $"Antril has no `{word}`: a function is its name, its parameters and what it gives, `{nameToken.Text}(…) : i32 {{ … }}` (nothing before the name)", type.Span);
+                else
+                    Error("AN0020", $"functions are declared as `{nameToken.Text}(…) : {source[type.Span]}`: the return type goes after the parameters", type.Span);
                 ParseParameters();
                 if (!Accept(TokenKind.Semicolon))
                     ParseBlock();
@@ -1637,6 +1650,41 @@ namespace Antril.Syntax
                 }
                 case TokenKind.Loop:
                     return ParseLoop(start);
+                // Loops of other languages: said how Antril writes them, and read as that loop (`for (init; test; step)`: skipped).
+                case TokenKind.Identifier when Current.Text is "while" or "foreach" && Peek(1).Kind == TokenKind.OpenParen:
+                    Error("AN0044", Current.Text == "while"
+                        ? "Antril has no `while`: a loop while a condition holds is `loop (condition) { … }`"
+                        : "Antril has no `foreach`: a loop over items is `loop (T item in items) { … }`", Current.Span);
+                    return ParseLoop(start);
+                case TokenKind.Identifier when Current.Text == "for" && Peek(1).Kind == TokenKind.OpenParen:
+                {
+                    Error("AN0044", "Antril has no `for`: a counted loop is `loop (i32 i = 0..n) { … }`, a loop over items `loop (T item in items) { … }`", Current.Span);
+                    Next();
+                    int depth = 0;
+                    do
+                    {
+                        if (At(TokenKind.OpenParen)) depth++;
+                        else if (At(TokenKind.CloseParen)) depth--;
+                        Next();
+                    }
+                    while (depth > 0 && !At(TokenKind.EndOfFile));
+                    ParseStatement();
+                    return new BlockStmt([], From(start));
+                }
+                case TokenKind.Identifier when Current.Text == "let" && Peek(1).Kind == TokenKind.Identifier
+                    && (Peek(2).Kind is TokenKind.Equal or TokenKind.Colon || Peek(1).Text == "mut" && Peek(2).Kind == TokenKind.Identifier):
+                {
+                    Error("AN0044", "Antril has no `let`: a variable is declared with its type, `i32 x = 1;`, or with `var`, `var x = 1;`", Current.Span);
+                    Next();
+                    if (AtWord("mut") && Peek(1).Kind == TokenKind.Identifier)
+                        Next();
+                    var name = Next();
+                    if (Accept(TokenKind.Colon))
+                        ParseType();
+                    Expr? value = Accept(TokenKind.Equal) ? ParseExpression() : null;
+                    ExpectStatementEnd();
+                    return new LocalDeclStmt(new NamedTypeSyntax(new QualifiedName(["var"], name.Span), [], name.Span), name.Text, name.Span, value, From(start));
+                }
                 case TokenKind.Do:
                 {
                     Next();
@@ -1697,7 +1745,7 @@ namespace Antril.Syntax
                 case TokenKind.Return:
                 {
                     Next();
-                    Expr? value = At(TokenKind.Semicolon) || inArm && (At(TokenKind.Comma) || At(TokenKind.CloseBrace)) ? null : ParseExpression();
+                    Expr? value = At(TokenKind.Semicolon) || At(TokenKind.CloseBrace) || inArm && At(TokenKind.Comma) ? null : ParseExpression();
                     ExpectStatementEnd();
                     return new ReturnStmt(value, From(start));
                 }
