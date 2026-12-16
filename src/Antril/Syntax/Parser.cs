@@ -210,8 +210,9 @@ namespace Antril.Syntax
 
         private void Error(string code, string message, TextSpan span)
         {
-            // The same thing missing at the same place (two blocks left open where the file ends) is said once.
-            if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Code == code && last.Span.Start == span.Start && last.Message == message)
+            // One error at a place: what the parser expects next at the place of the last error (`)` after a missing
+            // expression, a parameter's name after a missing `)`) follows from that error, and is not said again.
+            if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Source == source && last.Span.Start == span.Start)
                 return;
             diagnostics.Error(code, message, source, span);
         }

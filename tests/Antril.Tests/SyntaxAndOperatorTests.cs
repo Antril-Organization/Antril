@@ -275,6 +275,15 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
         Check("a `;` missing at a line's end: said after that line's last token", missing.Diagnostics.Count == 1
             && missing.Diagnostics[0].Source.LineColumn(missing.Diagnostics[0].Span.Start) == (4, 14)
             && missing.Diagnostics[0].Message.Contains("after '1'", StringComparison.Ordinal), ProgramRun.Said(missing));
+        // One mistake, one error: what the parser expected next at the same place is not said again, and what follows is read.
+        string[] once = ["F() { Foo(1, ; i32 y = 2; }", "F() { i32 x = (1 + ; }\nG() { }", "class C { public: M( { } N() { } }", "F() { i32[] a = [1, 2; i32 y = 2; }", "F() { if (x > ) { } i32 y = 2; }"];
+        foreach (string broken in once)
+        {
+            var result = ProgramRun.Compile(broken);
+            Check($"one error for one mistake: {broken}", result.Diagnostics.Count == 1, ProgramRun.Said(result));
+        }
+        var two = ProgramRun.Compile("class C { public: i32 x = ; M() { } N() : i32 => 1 }\nH() { }");
+        Check("two mistakes in a class, two errors (the members between them are read)", two.Diagnostics.Count == 2, ProgramRun.Said(two));
         var bare = ProgramRun.Compile("F()\n{\n    return\n}");
         Check("a `return` with nothing after it: only its `;` is missing", bare.Diagnostics.Count == 1 && bare.Diagnostics[0].Message.Contains("after 'return'", StringComparison.Ordinal), ProgramRun.Said(bare));
     }
