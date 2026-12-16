@@ -169,6 +169,26 @@ public sealed class BodyBindingTests : CheckedTest
         }
     }
 
+    /// <summary>
+    /// A syntax error in one file does not hide the other files' mistakes: they are checked in the same build (only the
+    /// broken file's syntax errors are said about it, not what the parser had to guess).
+    /// </summary>
+    [Fact]
+    public void A_file_without_syntax_errors_is_checked_beside_one_with_them()
+    {
+        var result = Antril.Binding.AntrilCompiler.Compile(
+        [
+            new Antril.Syntax.SourceText("into namespace App\n{\n    Broken() : i32 { return 1 }\n    Lost() : i32 => nothing;\n}\n", "broken.ant"),
+            new Antril.Syntax.SourceText("into namespace App\n{\n    Main() : i32\n    {\n        str text = 5;\n        return Broken();\n    }\n}\n", "fine.ant"),
+        ], "TwoFiles");
+        string all = string.Join("\n", result.Diagnostics);
+        Check("the syntax error of the broken file is reported", result.Diagnostics.Any(d => d.Source.Path == "broken.ant" && d.IsError), all);
+        Check("the other file's type error is reported in the same build", result.Diagnostics.Any(d => d.Source.Path == "fine.ant" && d.IsError), all);
+        Check("the broken file has only its syntax errors (no `unknown name` of what the parser guessed)",
+            result.Diagnostics.Where(d => d.Source.Path == "broken.ant").All(d => d.Code.StartsWith("AN0", StringComparison.Ordinal)), all);
+        Check("nothing is built", result.Assembly is null && !result.Success, all);
+    }
+
     /// <summary>A generic type named alone in a pattern (`x is List`): one error asking for its arguments, not a failed build.</summary>
     [Fact]
     public void A_generic_type_named_alone_in_a_pattern_asks_for_its_arguments()

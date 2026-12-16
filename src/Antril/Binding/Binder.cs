@@ -3891,7 +3891,10 @@ namespace Antril.Binding
                 diagnostics.AddRange(bag);
             timings["parse"] = watch.ElapsedMilliseconds;
             if (diagnostics.HasErrors)
+            {
+                CheckTheRest(units, table, references, diagnostics, assemblyName, parallel, options, views, timings);
                 return new AntrilResult { Assembly = null, Diagnostics = diagnostics, Units = units, Timings = timings };
+            }
             // Views: their code joins their classes (each class's members and the view's in one declaration).
             if (views is not null)
             {
@@ -3917,5 +3920,32 @@ namespace Antril.Binding
         }
 
         public static AntrilResult Compile(string text, string path = "program.ant") => Compile([new SourceText(text, path)]);
+
+        /// <summary>
+        /// After syntax errors, the files that have none are still checked, so one build reports their mistakes too. The
+        /// program (the broken files as the parser recovered them) is bound on its own; of what that finds, only what is in
+        /// a file without a syntax error is reported: a broken file's other errors would be about what the parser had to
+        /// guess. Nothing is built.
+        /// </summary>
+        private static void CheckTheRest(CompilationUnit[] units, OperatorTable table, IReadOnlyList<H.HirAssembly> references, DiagnosticBag diagnostics,
+            string assemblyName, bool parallel, AntrilOptions? options, Func<CompilationUnit[], DiagnosticBag, CompilationUnit[]>? views, Dictionary<string, long> timings)
+        {
+            var broken = new HashSet<string>(diagnostics.Where(d => d.IsError).Select(d => d.Source.Path), StringComparer.Ordinal);
+            if (units.All(u => broken.Contains(u.Source.Path)))
+                return;
+            var found = new DiagnosticBag();
+            try
+            {
+                var bound = views is not null ? views(units, found) : units;
+                var expanded = Variadic.Expand(Derive.Expand(bound, found, references, table), found, references, table);
+                new Binder(assemblyName, expanded, found, parallel, references) { Operators = table, Options = options ?? AntrilOptions.Default }.Bind(timings);
+            }
+            catch (Exception)
+            {
+                // What the parser recovered may be what the compiler never sees otherwise: the syntax errors are the report.
+                return;
+            }
+            diagnostics.AddRange(found.Where(d => !broken.Contains(d.Source.Path)));
+        }
     }
 }
