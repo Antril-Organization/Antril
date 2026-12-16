@@ -65,6 +65,7 @@ namespace Antril.Pack
             "source" => Source(parameters),
             "catalog" => Catalog(parameters),
             "tokens" => Highlighter.Tokens(parameters["text"]?.GetValue<string>() ?? ""),
+            "format" => new JsonObject { ["text"] = Formatter.Format(parameters["text"]?.GetValue<string>() ?? "") },
             "lsp.analyze" => Analyze(parameters),
             "lsp.close" => Close(parameters),
             "lsp.reset" => Reset(),
