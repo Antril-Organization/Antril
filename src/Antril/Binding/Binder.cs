@@ -593,6 +593,10 @@ namespace Antril.Binding
                     Error("AN1010", $"`{type.Name}` inherits from itself", type.Scope.Source, syntax.Span);
                     continue;
                 }
+                // A public class is seen from other assemblies with its base: a base they cannot see is said here, not by
+                // the linker ("exports a type that exposes an internal one").
+                if (type.Definition.Access == H.Access.Public && found.Definition.Access != H.Access.Public)
+                    Error("AN1433", $"`{type.Name}` is public but its base class `{found.Name}` is not: make `{found.Name}` public too, or `{type.Name}` not", type.Scope.Source, syntax.Span);
                 type.Base = found;
                 type.BaseType = (H.NamedType)resolved;
                 type.Definition.Base = resolved;
