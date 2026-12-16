@@ -306,7 +306,7 @@ public sealed class ServicesTests : CheckedTest
             ("count", 0, "Field", "a field"),
             ("Max", 0, "Variable+readonly", "a constant, declared"),
             ("Max", 1, "Variable+readonly", "a constant, used"),
-            ("Size", 0, "Property", "a property"),
+            ("Size", 0, "Property+readonly", "a read-only property"),
             ("Grow", 0, "Method", "a method"),
             ("Grow", 1, "Method", "a method of the object, called without `this.`"),
             ("Grow", 2, "Method", "a method of the object, called with `this.`"),
@@ -325,6 +325,35 @@ public sealed class ServicesTests : CheckedTest
         ];
         var wrong = cases.Where(c => Kinds(c.Word, c.Nth) != c.Expected).Select(c => $"{c.What} `{c.Word}`: {Kinds(c.Word, c.Nth)}, not {c.Expected}").ToList();
         Check($"each kind of name has its token type ({cases.Length} kinds: struct, exception, attribute, bitflags, field, constant, function…)", wrong.Count == 0, string.Join("; ", wrong));
+
+        // A name reads the same where it is declared and where it is used: the same kind, static or not, read-only or not.
+        const string alike = "import System;\n\ninto namespace Shop\n{\n    i32 hits = 0;\n    public static class Tools\n    {\n        public:\n            Half(i32 n) : i32 => n / 2;\n    }\n    public class Box\n    {\n        i32 count;\n        public:\n            static Make() : Box => new Box();\n            Grow() { count++; }\n            i32 Size { get => count; }\n            i32 Room { get => count; set => count = value; }\n    }\n    ext(i32 n)\n    {\n        public:\n            Twice() : i32 => n * 2;\n    }\n    static ext(i32)\n    {\n        public:\n            Answer() : i32 => 42;\n    }\n    Main() : i32\n    {\n        hits++;\n        Box b = Box.Make();\n        b.Grow();\n        b.Room = b.Size;\n        return Tools.Half(4) + hits + 3.Twice() + i32.Answer() + b.Room;\n    }\n}\n";
+        var alikeTokens = workspace.Analyze(new SourceText(alike, "alike.ant")).Tokens;
+        string Seen(string word, int nth)
+        {
+            int at = -1;
+            for (int n = 0; n <= nth; n++)
+                at = alike.IndexOf(word, at + 1, StringComparison.Ordinal);
+            var token = alikeTokens.FirstOrDefault(t => t.Offset == at && t.Length == word.Length);
+            return token.Length == 0 ? "none" : $"{token.Kind}{(token.Modifiers.HasFlag(SemanticModifiers.Static) ? "+static" : "")}{(token.Modifiers.HasFlag(SemanticModifiers.Readonly) ? "+readonly" : "")}";
+        }
+        (string Word, int Used, string Expected, string What)[] pairs =
+        [
+            ("hits", 1, "Variable", "a namespace's field"),
+            ("Half", 1, "Method+static", "a method of a static class (static without the word)"),
+            ("Make", 1, "Method+static", "a static method"),
+            ("Grow", 1, "Method", "an instance method"),
+            ("Size", 1, "Property+readonly", "a read-only property"),
+            ("Room", 1, "Property", "a property with a setter"),
+            ("Twice", 1, "Method", "an extension's method (called on its receiver)"),
+            ("Answer", 1, "Method+static", "a `static ext` block's method"),
+            ("Main", 0, "Function", "a namespace's function"),
+        ];
+        var unlike = pairs.Where(p => Seen(p.Word, 0) != p.Expected || Seen(p.Word, p.Used) != p.Expected)
+            .Select(p => $"{p.What} `{p.Word}`: declared {Seen(p.Word, 0)}, used {Seen(p.Word, p.Used)}, not {p.Expected}").ToList();
+        Check($"a name reads the same declared and used ({pairs.Length} kinds: static class, extension, namespace field, read-only property…)", unlike.Count == 0, string.Join("; ", unlike));
+        int ext = alike.IndexOf("ext(i32 n)", StringComparison.Ordinal);
+        Check("an extension's `ext` is not colored as a class's name", !alikeTokens.Any(t => t.Offset == ext), string.Join(", ", alikeTokens.Where(t => t.Offset == ext).Select(t => t.Kind)));
 
         // The library's names, through `!` and `nameof`: a method after `x!`, an enum and its member, a class in `nameof`.
         const string library = "import System;\nimport System.Reflection;\n\nMain()\n{\n    MethodInfo? method = Type.Find(\"System.Console\")!.GetMethod(nameof(System.Console.WriteLine), [typeof(str)]);\n    method!.Invoke(null, null);\n    BindingFlags flags = BindingFlags.Default;\n    DayOfWeek day = DayOfWeek.Monday;\n}\n";

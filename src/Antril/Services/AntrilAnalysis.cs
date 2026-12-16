@@ -1014,8 +1014,11 @@ namespace Antril.Services
                         Qualified(attribute.Name.Span, Semantic.Of(applied), Library(applied));
                 }
             }
-            void Declarations(MemberDecl[] members, bool inModule, string ns)
+            // `staticType`: the members of a `static class` (and of a `static ext`) are static without the word; an `ext` block's
+            // methods are called on their receiver. Where they are used they read the same (Semantic.Modifiers).
+            void Declarations(MemberDecl[] members, bool inModule, string ns, bool staticType = false)
             {
+                bool Static(Syntax.Modifiers modifiers) => staticType || (modifiers & Syntax.Modifiers.Static) != 0;
                 foreach (var member in members)
                 {
                     Applied(member.Attributes);
@@ -1039,15 +1042,17 @@ namespace Antril.Services
                                 _ when t.Implied == "Attribute" => SemanticKind.Attribute,
                                 _ => SemanticKind.Class,
                             };
-                            Add(t.NameSpan.Start, t.NameSpan.Length, kind, SemanticModifiers.Declaration);
+                            // An extension has no name of its own: its `ext` is a keyword.
+                            if (t.Kind != Syntax.TypeKind.Extension)
+                                Add(t.NameSpan.Start, t.NameSpan.Length, kind, SemanticModifiers.Declaration);
                             Generics(t.Generics);
-                            Declarations(t.Members, false, ns);
+                            Declarations(t.Members, false, ns, (t.Modifiers & Syntax.Modifiers.Static) != 0);
                             break;
                         }
                         case FunctionDecl f:
                             if (!f.Name.StartsWith('$'))
                                 Add(f.NameSpan.Start, f.NameSpan.Length, inModule ? SemanticKind.Function : SemanticKind.Method,
-                                    SemanticModifiers.Declaration | ((f.Modifiers & Syntax.Modifiers.Static) != 0 ? SemanticModifiers.Static : 0));
+                                    SemanticModifiers.Declaration | (Static(f.Modifiers) && !inModule ? SemanticModifiers.Static : 0));
                             Generics(f.Generics);
                             Parameters(f.Parameters);
                             break;
@@ -1059,11 +1064,13 @@ namespace Antril.Services
                             break;
                         case FieldDecl f:
                             Add(f.NameSpan.Start, f.NameSpan.Length, inModule ? SemanticKind.Variable : SemanticKind.Field,
-                                SemanticModifiers.Declaration | ((f.Modifiers & Syntax.Modifiers.Static) != 0 ? SemanticModifiers.Static : 0)
+                                SemanticModifiers.Declaration | (Static(f.Modifiers) && !inModule ? SemanticModifiers.Static : 0)
                                 | ((f.Modifiers & Syntax.Modifiers.Readonly) != 0 ? SemanticModifiers.Readonly : 0));
                             break;
                         case PropertyDecl p:
-                            Add(p.NameSpan.Start, p.NameSpan.Length, SemanticKind.Property, SemanticModifiers.Declaration);
+                            Add(p.NameSpan.Start, p.NameSpan.Length, SemanticKind.Property, SemanticModifiers.Declaration
+                                | (Static(p.Modifiers) ? SemanticModifiers.Static : 0)
+                                | (!p.Accessors.Any(a => !a.IsGetter) ? SemanticModifiers.Readonly : 0));
                             break;
                         case EnumMemberDecl e:
                             Add(e.Span.Start, e.Name.Length, SemanticKind.EnumMember, SemanticModifiers.Declaration | SemanticModifiers.Readonly);

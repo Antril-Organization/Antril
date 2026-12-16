@@ -98,8 +98,17 @@
           "namespace": [
             "entity.name.namespace.antril"
           ],
+          "method": [
+            "entity.name.function.antril"
+          ],
           "method.static": [
-            "entity.name.function.static.antril"
+            "entity.name.function.antril"
+          ],
+          "function": [
+            "entity.name.function.antril"
+          ],
+          "property.readonly": [
+            "variable.other.property.antril"
           ],
           "enumMember": [
             "variable.other.enummember.antril"
