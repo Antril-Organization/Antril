@@ -620,6 +620,103 @@ public sealed class WebPlatformTests : CheckedTest
         }
         """;
 
+    private const string Limits = """
+        import System;
+        import System.Collections;
+        import System.Data;
+        import System.Data.Sqlite;
+        import System.IO;
+        import System.IO.Compression;
+        import System.Net;
+        import System.Text;
+        import System.Text.Markdown;
+        import System.Threading;
+        import System.Web.Server;
+
+        Refused(func<> act) : str
+        {
+            try { act(); } catch (Exception e) { return "refused"; }
+            return "taken";
+        }
+
+        Main() : i32
+        {
+            str folder = "limits-" + Environment.TickCount64;
+            Directory.CreateDirectory(folder + "/in/deep/");
+            File.WriteAllText(folder + "/in/deep/a.txt", "a");
+            Directory.Delete(folder + "/in/", true);
+            Console.WriteLine("in " + Directory.Exists(folder + "/in"));
+
+            // A pool: no room, closed, and a connection that comes back in a transaction, with a statement halfway.
+            str path = folder + "/a.db";
+            Console.WriteLine("no room " + Refused(() => { ConnectionPool none = new ConnectionPool(() => SqliteConnection.Open(path), 0); }));
+            ConnectionPool pool = new ConnectionPool(() => SqliteConnection.Open(path), 2);
+            List<Command> kept = new List<Command>();
+            pool.Use(db =>
+            {
+                db.Execute("CREATE TABLE t (n INTEGER)");
+                db.Execute("INSERT INTO t VALUES (1), (2)");
+                db.Execute("BEGIN IMMEDIATE");
+                db.Execute("INSERT INTO t VALUES (3)");
+                Command half = db.Prepare("SELECT n FROM t");
+                half.Step();
+                kept.Add(half);
+            });
+            pool.Use(db =>
+            {
+                db.Execute("INSERT INTO t VALUES (4)");
+                Console.WriteLine("rows " + db.QueryI64("SELECT count(*) FROM t", 0));
+            });
+            kept[0].Close();
+            Console.WriteLine("its error " + Refused(() => pool.Use(db => { db.Execute("nothing"); })));
+            pool.Close();
+            Console.WriteLine("closed " + Refused(() => pool.Use(db => { })));
+            Directory.Delete(folder, true);
+
+            // Time and room that grow with the square of the text, or with what the text says of itself.
+            i64 since = Environment.TickCount64;
+            StringBuilder ticks = new StringBuilder();
+            loop (i32 i = 1..900)
+                ticks.Append("`".Repeat(i)).Append(" ");
+            ticks.Append("x".Repeat(500000));
+            MarkdownText.ToHtml(ticks.ToString(), MarkdownOptions.ForVisitors());
+            MarkdownText.ToHtml("[a]: b\n".Repeat(40000), MarkdownOptions.ForVisitors());
+            MarkdownText.ToHtml("a | b\n:-\n".Repeat(20000), MarkdownOptions.ForVisitors());
+            Console.WriteLine("quick " + (Environment.TickCount64 - since < 20000));
+            Console.Write(MarkdownText.ToHtml("[a]: /x\n[b]: /y 'z'\nx [a] [b] ``c`` ```d\n\n| p | `q\\|r` |\n| - | - |\n| ``s | t |\n", MarkdownOptions.ForVisitors()));
+            Console.WriteLine("fields " + Refused(() => { WebFields.Parse("&".Repeat(3000000) + "a=1"); }) + " " + WebFields.Parse("&&a=1&&b=2&").Count + " " + Refused(() => { WebFields.Parse("a&".Repeat(5000)); }));
+            Console.WriteLine("limit " + Refused(() => { Deflate.Decompress(Deflate.Compress("a".Repeat(100000).Units()), 1000); }) + " " + Deflate.Decompress(Deflate.Compress("a".Repeat(100000).Units()), 100000).Length);
+
+            // An answer longer or shorter than it said; many connections, one after another.
+            HttpServer server = new HttpServer(c =>
+            {
+                if (c.Request.Path == "/ok")
+                {
+                    c.Response.Text("ok");
+                    return;
+                }
+                c.Response.Start(5);
+                c.Response.Write(c.Request.Path == "/long" ? "1234567" : c.Request.Path == "/short" ? "12" : "12345");
+            });
+            server.Log = s => { };
+            str near = "http://127.0.0.1:" + server.Listen("127.0.0.1", 0);
+            server.Start();
+            Console.WriteLine("said " + HttpClient.Send(new HttpRequest("GET", near + "/exact")).Body + " " + Refused(() => { HttpClient.Send(new HttpRequest("GET", near + "/long")); })
+                + " " + Refused(() => { HttpClient.Send(new HttpRequest("GET", near + "/short")); }));
+            i32 good = 0;
+            loop (i32 i = 0..300)
+                if (HttpClient.Send(new HttpRequest("GET", near + "/ok")).Body == "ok")
+                    good++;
+            Console.WriteLine("good " + good);
+            server.Stop(1000);
+
+            // Emphasis inside emphasis, many times.
+            str deep = MarkdownText.ToHtml("*a ".Repeat(20000) + "b*".Repeat(20000) + "\n\n" + "![".Repeat(10000) + "x" + "](y)".Repeat(10000) + "\n\n*a **b** c*\n", MarkdownOptions.ForVisitors());
+            Console.WriteLine("deep " + deep.Contains("<em>a <em>a ") + " " + deep.EndsWith("<p><em>a <strong>b</strong> c</em></p>\n") + " " + (Environment.TickCount64 - since < 30000));
+            return 0;
+        }
+        """;
+
     private const string Secure = """
         import System;
         import System.IO;
@@ -811,6 +908,44 @@ public sealed class WebPlatformTests : CheckedTest
                     zip 1
                     [] text/plain
                     [secret]
+                    """);
+        }
+    }
+
+    /// <summary>A folder named with its separator, a pool's connections, texts made to take long or to nest without end, answers of another length than they said, many connections.</summary>
+    [Fact]
+    public void Limits_hold()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("Limits", Limits, backend) is { } exe)
+                Same($"{backend}: each one held", LarvaCommand.Execute(exe), """
+                    in false
+                    no room refused
+                    rows 3
+                    its error refused
+                    closed refused
+                    quick true
+                    <p>x <a href="/x" rel="nofollow ugc">a</a> <a href="/y" title="z" rel="nofollow ugc">b</a> <code>c</code> ```d</p>
+                    <table>
+                    <thead>
+                    <tr>
+                    <th>p</th>
+                    <th><code>q|r</code></th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr>
+                    <td>``s</td>
+                    <td>t</td>
+                    </tr>
+                    </tbody>
+                    </table>
+                    fields taken 2 refused
+                    limit refused 100000
+                    said 12345 refused refused
+                    good 300
+                    deep true true true
                     """);
         }
     }
