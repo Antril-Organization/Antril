@@ -173,8 +173,8 @@ public sealed class LanguagePackTests : CheckedTest
         Check("larva run on a library says there is nothing to run", runLibrary == 1 && runLibraryText.Contains("is a library"), runLibraryText.Trim());
         var (spaces, spacesText) = LarvaIn(null, projects, "new", "Console App", "Spaced");
         Check("a template is also found by its folder's name, spaces and all", spaces == 0 && File.Exists(Path.Combine(projects, "Spaced", "Program.ant")), spacesText.Trim());
-        var (missing, missingText) = LarvaIn(null, projects, "new", "web-app", "X");
-        Check("an unknown template is told, with those installed", missing == 1 && missingText.Contains("no template `web-app`") && missingText.Contains("Console-App"), missingText.Trim());
+        var (missing, missingText) = LarvaIn(null, projects, "new", "no-such-template", "X");
+        Check("an unknown template is told, with those installed", missing == 1 && missingText.Contains("no template `no-such-template`") && missingText.Contains("Console-App"), missingText.Trim());
     }
 
     /// <summary>A template as an installation ships it: its manifest and template.lva (HIR), no sources; it writes what the template's sources write.</summary>
