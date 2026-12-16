@@ -1320,7 +1320,7 @@ namespace Antril.Binding
                     {
                         bag.Error("AN1012", type.GenericCount == 0
                             ? $"`{type.Name}` takes no type arguments"
-                            : $"`{type.Name}` takes {type.GenericCount} type argument(s), not {arguments.Length}", scope.Source, named.Span);
+                            : $"`{type.Name}` takes {Wording.Count(type.GenericCount, "type argument")}, not {arguments.Length}", scope.Source, named.Span);
                         return null;
                     }
                     return new H.NamedType(type.Token, arguments);

@@ -2115,7 +2115,7 @@ namespace Antril.Binding
                 if (unsafeDepth == 0)
                     return Failed("AN2120", "calling a `func*` runs code at an address: only in unsafe code", targetSpan);
                 if (native.Parameters.Length != arguments.Length)
-                    return Failed("AN2056", $"the function takes {native.Parameters.Length} argument(s), not {arguments.Length}", span);
+                    return Failed("AN2056", $"the function takes {Wording.Count(native.Parameters.Length, "argument")}, not {arguments.Length}", span);
                 var passed = new H.Expr[arguments.Length];
                 for (int a = 0; a < arguments.Length; a++)
                     passed[a] = Convert(Expression(arguments[a], native.Parameters[a]), native.Parameters[a], arguments[a].Span);
@@ -2124,7 +2124,7 @@ namespace Antril.Binding
             if (function.Type is not H.FuncType func)
                 return Failed("AN2055", $"a `{Show(function.Type)}` is not a function: it cannot be called", targetSpan);
             if (func.Parameters.Length != arguments.Length)
-                return Failed("AN2056", $"the function takes {func.Parameters.Length} argument(s), not {arguments.Length}", span);
+                return Failed("AN2056", $"the function takes {Wording.Count(func.Parameters.Length, "argument")}, not {arguments.Length}", span);
             var bound = new H.Expr[arguments.Length];
             for (int a = 0; a < arguments.Length; a++)
                 bound[a] = Convert(Expression(arguments[a], func.Parameters[a]), func.Parameters[a], arguments[a].Span);
@@ -2139,7 +2139,7 @@ namespace Antril.Binding
         private H.Expr Lambda(LambdaExpr lambda, H.FuncType? expected, bool? resultUnknown)
         {
             if (expected is not null && expected.Parameters.Length != lambda.Parameters.Length)
-                return Failed("AN2099", $"the lambda takes {lambda.Parameters.Length} parameter(s); a `{Show(expected)}` takes {expected.Parameters.Length}", lambda.Span);
+                return Failed("AN2099", $"the lambda takes {Wording.Count(lambda.Parameters.Length, "parameter")}; a `{Show(expected)}` takes {expected.Parameters.Length}", lambda.Span);
             Push(lambda.Span);
             var types = new H.HirType[lambda.Parameters.Length];
             var locals = new int[lambda.Parameters.Length];
@@ -2290,7 +2290,7 @@ namespace Antril.Binding
             // `str.Join(…)` and `String.Join(…)`: text in UTF-8 (String<u8>) unless the arguments are written.
             if (written.Length == 0 && type == binder.StringSymbol && binder.StringType is H.NamedType text)
                 return text.Arguments;
-            Error("AN2091", $"`{type.Name}` takes {type.GenericCount} type argument(s): `{type.Name}<…>.Member`", target.Span);
+            Error("AN2091", $"`{type.Name}` takes {Wording.Count(type.GenericCount, "type argument")}: `{type.Name}<…>.Member`", target.Span);
             return null;
         }
 
@@ -2600,8 +2600,8 @@ namespace Antril.Binding
                 Error("AN2056", candidates.Count == 0
                     ? $"no {what} to call"
                     : explicitArguments is not null && candidates.All(c => c.GenericCount != explicitArguments.Length)
-                        ? $"{what} takes {string.Join(" or ", candidates.Select(c => c.GenericCount).Distinct().Order())} type argument(s), not {explicitArguments.Length}"
-                        : $"{what} takes {string.Join(" or ", candidates.Select(c => c.Parameters.Length).Distinct().Order())} argument(s), not {arguments.Length}", span);
+                        ? $"{what} takes {Wording.Counts(candidates.Select(c => c.GenericCount), "type argument")}, not {explicitArguments.Length}"
+                        : $"{what} takes {Wording.Counts(candidates.Select(c => c.Parameters.Length), "argument")}, not {arguments.Length}", span);
                 foreach (var argument in arguments)
                     Expression(argument, null);
                 return null;
@@ -2789,9 +2789,9 @@ namespace Antril.Binding
                         [.. declared[0], .. methodArguments[0]], only.Result.Substitute(declared[0], methodArguments[0]));
                 }
                 if (applicable.Count == 1)
-                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
+                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
-                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})" + Candidates(), span);
+                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))})" + Candidates(), span);
                 return null;
             }
             if (tie)
@@ -2820,7 +2820,7 @@ namespace Antril.Binding
                     {
                         var value = bound[a] ?? emptyTrials?[c][a];
                         if (value is null || Cost(value, parameterTypes[c][a]) is null)
-                            why = $"argument {a + 1} is a `{(value is null ? "[]" : Show(value.Type))}`, not a `{Show(parameterTypes[c][a])}`";
+                            why = value is null ? $"argument {a + 1} is an empty array, not a `{Show(parameterTypes[c][a])}`" : $"argument {a + 1} is a `{Show(value.Type)}`, not a `{Show(parameterTypes[c][a])}`";
                     }
                     lines.Add(why.Length == 0 ? head : $"{head}: {why}");
                 }
@@ -5097,7 +5097,7 @@ namespace Antril.Binding
                 itemTypes = [.. InstanceFields(symbol, subject).Select(f => f.Type)];
                 if (itemTypes.Length != positional.Items.Length)
                 {
-                    Error("AN2135", $"`{Show(subject)}` has {itemTypes.Length} position(s), not {positional.Items.Length}", positional.Span);
+                    Error("AN2135", $"`{Show(subject)}` has {Wording.Count(itemTypes.Length, "position")}, not {positional.Items.Length}", positional.Span);
                     itemTypes = [.. positional.Items.Select(_ => ErrorType)];
                 }
             }

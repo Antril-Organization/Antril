@@ -103,7 +103,7 @@ public sealed class BodyBindingTests : CheckedTest
             ("public interface I { M(i32 x) : i32; } F<T : I>(T t) : i32 => t.M(\"s\");", "AN2084", "is not a `i32`", "a constraint's method with a wrong argument"),
             ("public class C { public: M(i32 x) : i32 => x; } F(C c) : i32 => c.M(\"s\");", "AN2084", "is not a `i32`", "a class's method with a wrong argument"),
             ("public interface I<T> { static Make(i32 x) : T; } F<T : I<T>>() : T => T.Make(\"s\");", "AN2084", "is not a `i32`", "a static method of a constraint with a wrong argument"),
-            ("G<T>(T x) : T => x; F() : i32 => G<i32, i32>(1);", "AN2056", "`G` takes 1 type argument(s), not 2", "too many type arguments"),
+            ("G<T>(T x) : T => x; F() : i32 => G<i32, i32>(1);", "AN2056", "`G` takes 1 type argument, not 2", "too many type arguments"),
             ("F() { any x = new Nope(1, 2); }", "AN1014", "`Nope`", "`new` of an unknown type with arguments"),
             ("F<T : new(i32)>() : T => new T(nope);", "AN2033", "`nope`", "`new T(…)` with an unknown argument"),
             ("F<T : new(i32)>() : T => new T(\"s\");", "AN2125", "`T : new(", "`new T(…)` with an argument no constraint takes"),
@@ -160,6 +160,8 @@ public sealed class BodyBindingTests : CheckedTest
             ("F() : i32 { i32 total = 1; return zebra; }", "AN2033", "unknown name `zebra`", "nothing close: no guess"),
             ("F() : i32 { int x = 1; return x; }", "AN1014", "unknown type `int`: Antril writes `i32`", "another language's `int`"),
             ("F() : string => \"x\";", "AN1014", "unknown type `string`: Antril writes `str`", "another language's `string`"),
+            ("Pick(i32 a, i32[] b) { } Pick(bool a, bool[] b) { } F() { Pick(\"x\", []); }", "AN2057", "no `Pick` takes (str, an empty array)", "an empty array is said as that, not `[]`"),
+            ("G(i32 a, i32 b) { } F() { G(1); }", "AN2056", "`G` takes 2 arguments, not 1", "a real plural"),
             ("Pick(i32 a, str b) { } Pick(bool a, bool b) { } F() { Pick(\"x\", 1); }", "AN2057",
                 "no `Pick` takes (str, i32): `Pick(i32 a, str b)`: argument 1 is a `str`, not a `i32`; `Pick(bool a, bool b)`: argument 1 is a `str`, not a `bool`", "overloads, each with the argument it does not take"),
         ];
