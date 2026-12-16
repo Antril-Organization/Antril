@@ -34,6 +34,26 @@
     ],
     "description": "A class"
   },
+  "Constructor": {
+    "prefix": "ctor",
+    "body": [
+      "new(${1:i32 value})",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "A constructor"
+  },
+  "Constructor with base": {
+    "prefix": "ctorbase",
+    "body": [
+      "new(${1:str message}) : base(${2:message})",
+      "{",
+      "\t$0",
+      "}"
+    ],
+    "description": "A constructor that calls its base class's"
+  },
   "Value": {
     "prefix": "value",
     "body": [
@@ -45,6 +65,36 @@
       "}"
     ],
     "description": "A value type"
+  },
+  "Record": {
+    "prefix": "record",
+    "body": [
+      "record class ${1:Name}",
+      "{",
+      "public:",
+      "\t${2:str} ${3:Field};",
+      "\tnew(${2:str} ${3:Field});$0",
+      "}"
+    ],
+    "description": "A record class: equality, `with` and ToString written for it"
+  },
+  "Exception": {
+    "prefix": "exception",
+    "body": [
+      "exception ${1:Name}",
+      "{",
+      "public:",
+      "\tnew(str message) : base(message) { }$0",
+      "}"
+    ],
+    "description": "An exception (exception Name declares NameException)"
+  },
+  "Operator": {
+    "prefix": "op",
+    "body": [
+      "op ${1:+}(${2:Name} a, ${2:Name} b) : ${2:Name} => ${0:a};"
+    ],
+    "description": "An operator of a type (op +(T a, T b) : T)"
   },
   "Interface": {
     "prefix": "interface",
@@ -73,6 +123,13 @@
       "${1:i32} ${2:Name} { get => ${3:field}; set => ${3:field} = value; }"
     ],
     "description": "A property"
+  },
+  "Auto property": {
+    "prefix": "propauto",
+    "body": [
+      "${1:i32} ${2:Name} { get; set; }"
+    ],
+    "description": "A field read and written as a property"
   },
   "Namespace": {
     "prefix": "into",
@@ -143,11 +200,11 @@
     "body": [
       "switch (${1:value})",
       "{",
-      "\t${2:pattern} => $0,",
-      "\t_ => ,",
+      "\t${2:0} => { $0 }",
+      "\t_ => { }",
       "}"
     ],
-    "description": "switch with patterns"
+    "description": "switch: an arm per pattern, `_` for the rest"
   },
   "Try": {
     "prefix": "try",
@@ -185,7 +242,7 @@
     "body": [
       "[Import(\"${1:kernel32.dll}\")] ${2:Name}(${3}) : ${4:i32};"
     ],
-    "description": "Calls a C function (P/Invoke)"
+    "description": "Calls a function of a C library"
   },
   "Extension block": {
     "prefix": "ext",
