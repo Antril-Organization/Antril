@@ -158,6 +158,8 @@ public sealed class BodyBindingTests : CheckedTest
             ("public class Box { public: Grow() { } } F(Box b) { b.Grwo(); }", "AN2053", "`Box` has no method `Grwo`: did you mean `Grow`?", "a method"),
             ("Twice(i32 x) : i32 => x * 2; F() : i32 => Twcie(2);", "AN2045", "unknown function `Twcie`: did you mean `Twice`?", "a namespace's function"),
             ("F() : i32 { i32 total = 1; return zebra; }", "AN2033", "unknown name `zebra`", "nothing close: no guess"),
+            ("Pick(i32 a, str b) { } Pick(bool a, bool b) { } F() { Pick(\"x\", 1); }", "AN2057",
+                "no `Pick` takes (str, i32): `Pick(i32 a, str b)`: argument 1 is a `str`, not a `i32`; `Pick(bool a, bool b)`: argument 1 is a `str`, not a `bool`", "overloads, each with the argument it does not take"),
         ];
         foreach (var (source, code, says, what) in cases)
         {

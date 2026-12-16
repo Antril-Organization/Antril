@@ -2791,7 +2791,7 @@ namespace Antril.Binding
                 if (applicable.Count == 1)
                     Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
-                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})", span);
+                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})" + Candidates(), span);
                 return null;
             }
             if (tie)
@@ -2806,6 +2806,26 @@ namespace Antril.Binding
             for (int a = 0; a < bound.Length; a++)
                 converted[a] = Convert(bound[a], parameterTypes[best][a], arguments[a].Span);
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
+
+            // The overloads that take that many arguments, each with the first argument it does not take (at most five).
+            string Candidates()
+            {
+                var lines = new List<string>();
+                for (int c = 0; c < applicable.Count && lines.Count < 5; c++)
+                {
+                    var candidate = applicable[c];
+                    string head = $"`{candidate.Name}({string.Join(", ", parameterTypes[c].Select((t, i) => $"{Show(t)} {(i < candidate.ParameterNames.Length ? candidate.ParameterNames[i] : "")}".TrimEnd()))})`";
+                    string why = methodArguments[c] is null ? "its type arguments cannot be inferred" : "";
+                    for (int a = 0; a < bound.Length && why.Length == 0; a++)
+                    {
+                        var value = bound[a] ?? emptyTrials?[c][a];
+                        if (value is null || Cost(value, parameterTypes[c][a]) is null)
+                            why = $"argument {a + 1} is a `{(value is null ? "[]" : Show(value.Type))}`, not a `{Show(parameterTypes[c][a])}`";
+                    }
+                    lines.Add(why.Length == 0 ? head : $"{head}: {why}");
+                }
+                return $": {string.Join("; ", lines)}{(applicable.Count > lines.Count ? $"; and {applicable.Count - lines.Count} more" : "")}";
+            }
 
             void BindEmpties(int candidate)
             {
