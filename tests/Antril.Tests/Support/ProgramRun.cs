@@ -13,9 +13,12 @@ internal static class ProgramRun
 {
     private static readonly object console = new();
 
-    /// <summary>The program compiled with System.Core (its text after <c>import System;</c>).</summary>
+    /// <summary>
+    /// The program compiled against System.Core (its text after <c>import System;</c>), as larva builds one: the library
+    /// read from its <c>.lva</c>, compiled once for the run, instead of its 16,000 lines compiled again with each program.
+    /// </summary>
     public static AntrilResult Compile(string source, string file = "program.ant") =>
-        AntrilCompiler.Compile([.. CoreLibrary.Sources, new SourceText("import System;\n" + source, file)], "Program");
+        CoreLibrary.CompileAgainst([new SourceText("import System;\n" + source, file)], "Program");
 
     /// <summary>Every diagnostic, one per line.</summary>
     public static string Said(AntrilResult result) => string.Join("\n", result.Diagnostics.Select(d => d.ToString()));
@@ -24,16 +27,27 @@ internal static class ProgramRun
     /// What Main prints on the VM; when the program does not compile, lower or check, the reason in brackets
     /// (<c>[does not compile: …]</c>), so a comparison with the expected output shows it.
     /// </summary>
-    public static string Prints(string source) => Prints(Compile(source));
+    public static string Prints(string source) => Run(Compile(source), againstCore: true);
 
-    public static string Prints(AntrilResult compiled)
+    /// <summary>What Main prints of a program compiled whole (with System.Core's sources among its own).</summary>
+    public static string Prints(AntrilResult compiled) => Run(compiled, againstCore: false);
+
+    private static string Run(AntrilResult compiled, bool againstCore)
     {
         if (!compiled.Success)
             return "[does not compile: " + Said(compiled) + "]";
         LoweringResult lowered;
         try
         {
-            lowered = HirLowerer.Lower(compiled.Assembly!);
+            if (againstCore)
+            {
+                var (linked, error) = CoreLibrary.LinkAndLower(compiled, "Program");
+                if (linked is null)
+                    return $"[{error}]";
+                lowered = linked;
+            }
+            else
+                lowered = HirLowerer.Lower(compiled.Assembly!);
         }
         catch (Exception e)
         {
