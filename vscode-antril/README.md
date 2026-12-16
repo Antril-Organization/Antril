@@ -22,5 +22,5 @@ Antril is compiled by Larva. This extension installs the **Larva** extension wit
 ```
 npm install
 npm run package          # makes antril-VERSION.vsix
-code --install-extension antril-0.9.0.vsix
+code --install-extension antril-0.8.0.vsix
 ```
