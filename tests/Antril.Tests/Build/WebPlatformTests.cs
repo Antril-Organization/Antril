@@ -1147,5 +1147,77 @@ public sealed class WebPlatformTests : CheckedTest
                 process.Kill(entireProcessTree: true);
             process.WaitForExit();
         }
+
+        // With mail: nothing is kept until the link is opened, and who opens it chooses the password.
+        using var post = new TcpListener(IPAddress.Loopback, 0);
+        post.Start();
+        start.Environment["SITE_DATA"] = "data-mail";
+        start.Environment["SITE_ADDRESS"] = $"http://127.0.0.1:{port}";
+        start.Environment["SITE_MAIL_HOST"] = "127.0.0.1";
+        start.Environment["SITE_MAIL_PORT"] = ((IPEndPoint)post.LocalEndpoint).Port.ToString();
+        start.Environment["SITE_MAIL_SECURITY"] = "none";
+        using var mailing = Process.Start(start)!;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri($"http://127.0.0.1:{port}"), Timeout = TimeSpan.FromSeconds(20) };
+            string page = "";
+            for (int i = 0; i < 50 && page.Length == 0; i++)
+            {
+                try
+                {
+                    page = await http.GetStringAsync("/join");
+                }
+                catch (HttpRequestException)
+                {
+                    await Task.Delay(100);
+                }
+            }
+            Check("with mail, signing up asks for the address only", page.Contains("name=\"email\"") && !page.Contains("name=\"password\""), page);
+
+            async Task<(HttpStatusCode Code, string Page)> Send(string form, string to, params (string, string)[] fields)
+            {
+                string token = Regex.Match(await http.GetStringAsync(form), "name=\"_token\" value=\"([^\"]+)\"").Groups[1].Value;
+                using var answer = await http.PostAsync(to, new FormUrlEncodedContent(fields.Append(("_token", token)).Select(f => KeyValuePair.Create(f.Item1, f.Item2))));
+                return (answer.StatusCode, await answer.Content.ReadAsStringAsync());
+            }
+
+            var taken = Task.Run(() => TakeMail(post));
+            // What somebody else sends for the same mail, a password too, is worth nothing.
+            await Send("/join", "/join", ("name", "Otro"), ("email", "Ana@example.com"), ("password", "la clave de otro"));
+            string mail = await taken.WaitAsync(TimeSpan.FromSeconds(20));
+            string code = Regex.Match(Body(mail), @"/confirm\?code=(\S+)").Groups[1].Value;
+            Check("the link comes by mail", code.Length > 0, mail);
+            Require();
+            async Task<bool> Enters(string password) => !(await Send("/enter", "/enter", ("email", "ana@example.com"), ("password", password), ("to", "/"))).Page.Contains("The mail or the password is not right.");
+
+            string finish = await http.GetStringAsync("/confirm?code=" + code);
+            Check("the link opens a page to choose them", finish.Contains("ana@example.com") && finish.Contains("name=\"password\""), finish);
+            Check("opening it makes no account", !await Enters("la clave de otro"));
+            string plain = Uri.UnescapeDataString(code);
+            Check("a short password is refused", (await Send("/join", "/confirm", ("code", plain), ("name", "Ana"), ("password", "corta"))).Page.Contains("10 letters"));
+            Check("another code is refused", (await Send("/join", "/confirm", ("code", plain[..^3] + "AAA"), ("name", "Ana"), ("password", "una clave larga"))).Code == HttpStatusCode.BadRequest);
+            Check("the account is made", (await Send("/join", "/confirm", ("code", plain), ("name", "Ana"), ("password", "una clave larga"))).Page.Contains("Your account is ready"));
+            Check("the link makes it once", (await Send("/join", "/confirm", ("code", plain), ("name", "Otro"), ("password", "la clave de otro"))).Page.Contains("There is an account"));
+            Check("the other's password does not enter", !await Enters("la clave de otro"));
+            Check("the chosen one does", await Enters("una clave larga"));
+        }
+        finally
+        {
+            if (!mailing.HasExited)
+                mailing.Kill(entireProcessTree: true);
+            mailing.WaitForExit();
+        }
+    }
+
+    /// <summary>A mail's text, out of the form it travels in.</summary>
+    private static string Body(string mail)
+    {
+        string[] parts = mail.Replace("\r\n", "\n").Split("\n\n", 2);
+        string body = parts.Length > 1 ? parts[1] : "";
+        if (parts[0].Contains("base64", StringComparison.OrdinalIgnoreCase))
+            return Encoding.UTF8.GetString(Convert.FromBase64String(Regex.Match(body.Replace("\n", ""), "^[A-Za-z0-9+/=]*").Value));
+        return parts[0].Contains("quoted-printable", StringComparison.OrdinalIgnoreCase)
+            ? Regex.Replace(body.Replace("=\n", ""), "=([0-9A-F]{2})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString())
+            : body;
     }
 }
