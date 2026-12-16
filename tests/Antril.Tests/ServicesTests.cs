@@ -352,6 +352,12 @@ public sealed class ServicesTests : CheckedTest
         var unlike = pairs.Where(p => Seen(p.Word, 0) != p.Expected || Seen(p.Word, p.Used) != p.Expected)
             .Select(p => $"{p.What} `{p.Word}`: declared {Seen(p.Word, 0)}, used {Seen(p.Word, p.Used)}, not {p.Expected}").ToList();
         Check($"a name reads the same declared and used ({pairs.Length} kinds: static class, extension, namespace field, read-only property…)", unlike.Count == 0, string.Join("; ", unlike));
+        // The outline names what the code names: `ext(i32 n)` and `op +`, not the names they are compiled under.
+        const string named = "into namespace Shop\n{\n    public value Money\n    {\n        public:\n            i32 cents;\n            new(i32 cents);\n            op +(Money a, Money b) : Money => new Money(a.cents + b.cents);\n            op -(Money a) : Money\n            {\n                return new Money(-a.cents);\n            }\n    }\n    ext(i32 n)\n    {\n        public:\n            Twice() : i32 => n * 2;\n    }\n    static ext(i32)\n    {\n        public:\n            Answer() : i32 => 42;\n    }\n}\n";
+        var outlined = workspace.Analyze(new SourceText(named, "named.ant")).Outline.SelectMany(n => n.Children).ToList();
+        string Names(IEnumerable<DocumentSymbol> symbols) => string.Join(", ", symbols.Select(s => s.Children.Count == 0 ? s.Name : $"{s.Name} [{Names(s.Children)}]"));
+        Check("outline: an operator is `op +`, an extension `ext(i32 n)` (not `$op_Add`, `$ext.named.…`)",
+            Names(outlined) == "Money [cents, new, op +, op -], ext(i32 n) [Twice], static ext(i32) [Answer]", Names(outlined));
         int ext = alike.IndexOf("ext(i32 n)", StringComparison.Ordinal);
         Check("an extension's `ext` is not colored as a class's name", !alikeTokens.Any(t => t.Offset == ext), string.Join(", ", alikeTokens.Where(t => t.Offset == ext).Select(t => t.Kind)));
 

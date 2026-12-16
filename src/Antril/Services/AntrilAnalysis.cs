@@ -842,6 +842,15 @@ namespace Antril.Services
             member.Span.Start >= SourceEnd ? []
                 : Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
 
+        /// <summary>A declaration's head as written: its first line, up to its body (`static ext(i32)`, `op +(Money a, Money b) : Money`).</summary>
+        private string Head(TextSpan span)
+        {
+            string first = source[span].Split('\n')[0];
+            int brace = first.IndexOf('{'), arrow = first.IndexOf("=>", StringComparison.Ordinal);
+            int body = brace < 0 ? arrow : arrow < 0 ? brace : Math.Min(brace, arrow);
+            return (body > 0 ? first[..body] : first).Trim();
+        }
+
         private IEnumerable<DocumentSymbol> Outlined(MemberDecl member)
         {
             var (line, column) = source.LineColumn(member.Span.Start);
@@ -860,12 +869,16 @@ namespace Antril.Services
                         _ => CompletionKind.Class,
                     };
                     (line, column) = source.LineColumn(t.NameSpan.Start);
-                    yield return new DocumentSymbol(t.Name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Named)]);
+                    // An extension's name is made up (`$ext.<file>.<offset>`): the outline shows its head, `ext(i32 n)`.
+                    string name = t.Kind == Syntax.TypeKind.Extension ? Head(t.Span) : t.Name;
+                    yield return new DocumentSymbol(name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Named)]);
                     break;
                 }
                 case FunctionDecl f:
                     (line, column) = source.LineColumn(f.NameSpan.Start);
-                    yield return new DocumentSymbol(f.Name, CompletionKind.Method, source[f.Span].Split('\n')[0].Trim(), line, column, []);
+                    // An operator is declared under a method name (`$op_Add`): the outline shows `op +`.
+                    string function = !f.Name.StartsWith('$') ? f.Name : Parser.OperatorSymbol(f.Name) is { } symbol ? "op " + symbol : Head(f.Span);
+                    yield return new DocumentSymbol(function, CompletionKind.Method, source[f.Span].Split('\n')[0].Trim(), line, column, []);
                     break;
                 case ConstructorDecl c:
                     yield return new DocumentSymbol("new", CompletionKind.Constructor, source[c.HeadSpan.Length > 0 ? c.HeadSpan : c.Span].Split('\n')[0].Trim(), line, column, []);
