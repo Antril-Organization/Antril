@@ -4724,8 +4724,10 @@ namespace Antril.Binding
                     return new H.ConstantPattern(new H.NullConstant());
                 case ConstantPattern constant:
                 {
-                    if (constant.Value is NameExpr or MemberExpr && StaticTypeOnly(constant.Value) is { } named)
-                        return TypeTest(named.Type, type, constant.Span);
+                    // A type's name (`x is str`, `x is List<i32>`): resolved as the type written there, as `x is str s` is (its
+                    // symbol's own type is the open one, `String<T>`, whose parameter no function has).
+                    if (constant.Value is NameExpr or MemberExpr && StaticTypeOnly(constant.Value) is not null)
+                        return TypeTest(Resolve(WrittenType(constant.Value)) ?? ErrorType, type, constant.Span);
                     return new H.ConstantPattern(PatternConstant(constant.Value, type));
                 }
                 case RelationalPattern relational:
@@ -5121,6 +5123,22 @@ namespace Antril.Binding
                 }
             }
             return IsError(subject) ? new H.DiscardPattern() : new H.PropertyPattern(named, [.. members]);
+        }
+
+        /// <summary>A name or a dotted name (with its type arguments) as the type syntax it is when it names a type.</summary>
+        private static NamedTypeSyntax WrittenType(Expr expression)
+        {
+            var parts = new List<string>();
+            var at = expression;
+            while (at is MemberExpr member)
+            {
+                parts.Insert(0, member.Name);
+                at = member.Target;
+            }
+            var name = (NameExpr)at;
+            parts.Insert(0, name.Name);
+            var arguments = expression is MemberExpr last ? last.TypeArguments : name.TypeArguments;
+            return new NamedTypeSyntax(new QualifiedName([.. parts], expression.Span), arguments, expression.Span);
         }
 
         /// <summary>A name that is a type and nothing else (<c>x is Dog</c>).</summary>

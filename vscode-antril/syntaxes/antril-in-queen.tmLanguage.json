@@ -1,5 +1,22 @@
 {
   "scopeName": "antril.queen-expressions",
-  "injectionSelector": "L:meta.embedded.expression.queen",
-  "patterns": [{ "include": "source.antril" }]
+  "comment": "The expression in a .queen's `$[...]` is Antril. It is injected once, as one region (meta.embedded.antril) that ends before the `]` that closes it: injected again inside its own strings, a closing quote would open another string. Brackets in the expression are paired here.",
+  "injectionSelector": "L:meta.embedded.expression.queen - meta.embedded.antril",
+  "patterns": [
+    {
+      "begin": "(?=[^\\]])",
+      "end": "(?=\\])",
+      "name": "meta.embedded.antril",
+      "patterns": [{ "include": "#brackets" }, { "include": "source.antril" }]
+    }
+  ],
+  "repository": {
+    "brackets": {
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": { "0": { "name": "punctuation.squarebracket.open.antril" } },
+      "endCaptures": { "0": { "name": "punctuation.squarebracket.close.antril" } },
+      "patterns": [{ "include": "#brackets" }, { "include": "source.antril" }]
+    }
+  }
 }

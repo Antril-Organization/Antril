@@ -146,6 +146,29 @@ public sealed class BodyBindingTests : CheckedTest
         Check("the unknown name is said", result.Diagnostics.Count == 1 && result.Diagnostics[0].ToString().Contains("`Nope`", StringComparison.Ordinal), ProgramRun.Said(result));
     }
 
+    /// <summary>
+    /// A type's name as the whole pattern (`x is str`, no name bound): tested as the type written, as `x is str s` is.
+    /// It was the open `String&lt;T&gt;`, and the build failed with "T0 is not in scope".
+    /// </summary>
+    [Fact]
+    public void A_type_tested_without_a_name_is_the_type_written() => Prints("is str without a name", """
+        import System.Collections;
+        Text(any? v) : i32 { if (v is str) return 1; return 0; }
+        NotText(any? v) : bool => v is not str;
+        Kind(any v) : str => v switch { str => "text", List<i32> => "list", _ => "other" };
+        Main() : i32
+        {
+            Console.WriteLine(Text("xy"));
+            Console.WriteLine(Text(null));
+            Console.WriteLine(Text(new List<i32>()));
+            Console.WriteLine(NotText(null));
+            Console.WriteLine(Kind("a"));
+            Console.WriteLine(Kind(new List<i32>()));
+            Console.WriteLine(Kind(new List<str>()));
+            return 0;
+        }
+        """, "1\n0\n0\ntrue\ntext\nlist\nother\n");
+
     /// <summary>An array literal where only some overloads take an array: typed by those (`GetMethod(name, [])` beside `GetMethod(name, flags)`).</summary>
     [Fact]
     public void An_array_literal_takes_the_type_of_the_overloads_that_take_arrays() => Prints("array literal and overloads", """
