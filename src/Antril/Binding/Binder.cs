@@ -1188,6 +1188,22 @@ namespace Antril.Binding
         /// the namespaces the file imports. A name two imported namespaces both have is ambiguous: reported in
         /// <paramref name="bag"/> when one is given (and the name finds nothing), the first import's otherwise.
         /// </summary>
+        /// <summary>
+        /// The names of the types a file can write without a namespace: those of its namespace and the ones around it, of
+        /// the namespaces it imports, and the ones it imports by name (what "did you mean" offers).
+        /// </summary>
+        internal IEnumerable<string> VisibleTypeNames(DeclarationScope scope)
+        {
+            var namespaces = new HashSet<string>(scope.Enclosing().Concat(scope.Imports), StringComparer.Ordinal);
+            foreach (var type in Types.Values)
+            {
+                if (namespaces.Contains(type.Namespace) && !type.Name.Contains('.') && !type.Name.Contains('$'))
+                    yield return type.Name;
+            }
+            foreach (var picked in scope.Picked.Keys)
+                yield return picked;
+        }
+
         internal TypeSymbol? FindType(QualifiedName name, DeclarationScope scope, int? arity = null, DiagnosticBag? bag = null)
         {
             if (name.Parts is ["str"])
@@ -1267,7 +1283,8 @@ namespace Antril.Binding
                     else if (FindType(named.Name, scope, named.Arguments.Length, bag) is not { } found)
                     {
                         if (bag.Count == 0 || bag[^1].Code != "AN1107")
-                            bag.Error("AN1014", $"unknown type `{named.Name}`", scope.Source, named.Span);
+                            bag.Error("AN1014", $"unknown type `{named.Name}`"
+                                + (named.Name.Parts is [var alone] ? Suggestions.DidYouMean(alone, VisibleTypeNames(scope)) : ""), scope.Source, named.Span);
                         return null;
                     }
                     else

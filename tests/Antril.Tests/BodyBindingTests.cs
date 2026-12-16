@@ -139,6 +139,36 @@ public sealed class BodyBindingTests : CheckedTest
         }
     }
 
+    /// <summary>
+    /// A name, a type or a member that is not found, and one that is a slip of the keyboard away: the error offers it
+    /// ("did you mean"); a name nothing is close to gets no guess.
+    /// </summary>
+    [Fact]
+    public void An_unknown_name_offers_the_one_it_probably_means()
+    {
+        (string Source, string Code, string Says, string What)[] cases =
+        [
+            ("F() : i32 { i32 total = 1; return totl; }", "AN2033", "unknown name `totl`: did you mean `total`?", "a local, a letter short"),
+            ("F(i32 count) : i32 => cuont;", "AN2033", "did you mean `count`?", "a parameter, two letters swapped"),
+            ("i32 total = 0; F() : i32 => Total;", "AN2033", "did you mean `total`?", "a namespace's field, in another case"),
+            ("i32 total = 0; F() : i32 { return totla; }", "AN2033", "did you mean `total`?", "a namespace's field"),
+            ("F() { Consle.WriteLine(1); }", "AN2033", "did you mean `Console`?", "a type of an imported namespace, used as a name"),
+            ("F() { Lsit<i32> items = new List<i32>(); }", "AN1014", "unknown type `Lsit`: did you mean `List`?", "a type"),
+            ("public class Box { public: i32 Count; } F(Box b) : i32 => b.Cuont;", "AN2039", "`Box` has no member `Cuont`: did you mean `Count`?", "a field"),
+            ("public class Box { public: Grow() { } } F(Box b) { b.Grwo(); }", "AN2053", "`Box` has no method `Grwo`: did you mean `Grow`?", "a method"),
+            ("Twice(i32 x) : i32 => x * 2; F() : i32 => Twcie(2);", "AN2045", "unknown function `Twcie`: did you mean `Twice`?", "a namespace's function"),
+            ("F() : i32 { i32 total = 1; return zebra; }", "AN2033", "unknown name `zebra`", "nothing close: no guess"),
+        ];
+        foreach (var (source, code, says, what) in cases)
+        {
+            var result = ProgramRun.Compile("import System.Collections;\n" + source);
+            string all = ProgramRun.Said(result);
+            bool guessed = all.Contains("did you mean", StringComparison.Ordinal);
+            Check($"{code}: {what}", result.Diagnostics.Any(d => d.Code == code) && all.Contains(says, StringComparison.Ordinal)
+                && (says.Contains("did you mean", StringComparison.Ordinal) || !guessed), all);
+        }
+    }
+
     /// <summary>A generic type named alone in a pattern (`x is List`): one error asking for its arguments, not a failed build.</summary>
     [Fact]
     public void A_generic_type_named_alone_in_a_pattern_asks_for_its_arguments()

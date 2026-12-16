@@ -1406,7 +1406,7 @@ namespace Antril.Binding
                 return Failed("AN2031", $"`{name.Name}` is a function: call it with `{name.Name}(…)`", name.Span);
             if (binder.FindType(new QualifiedName([name.Name], name.Span), scope) is not null)
                 return Failed("AN2032", $"`{name.Name}` is a type, not a value", name.Span);
-            return Failed("AN2033", $"unknown name `{name.Name}`", name.Span);
+            return Failed("AN2033", $"unknown name `{name.Name}`" + Suggestions.DidYouMean(name.Name, NamesInScope()), name.Span);
         }
 
         private H.Expr FieldAccess(H.Expr? instance, FieldSymbol field, TextSpan span, H.HirType[]? arguments = null)
@@ -1442,6 +1442,15 @@ namespace Antril.Binding
             }
             return modules.Length == enclosingModules ? PickedField(name) : null;
         }
+
+        /// <summary>
+        /// Every name an expression can use here without a dot: locals, parameters, the type's members, the namespaces'
+        /// fields and functions, and the types (what "did you mean" offers for an unknown name).
+        /// </summary>
+        private IEnumerable<string> NamesInScope() =>
+            scopes.SelectMany(level => level.Keys).Concat(parameters.Keys).Concat(owner.MemberNames())
+                .Concat(modules.SelectMany(m => m.Fields.Keys.Concat(m.Methods.Keys))).Concat(scope.Picked.Keys)
+                .Concat(binder.VisibleTypeNames(scope));
 
         private static readonly List<MethodSymbol> NoFunctions = [];
 
@@ -1643,7 +1652,7 @@ namespace Antril.Binding
                     return PropertyRead(target, member.Name, member.NameSpan);
                 if (symbol.FindMethods(member.Name).Count > 0)
                     return Failed("AN2031", $"`{member.Name}` is a method: call it with `{member.Name}(…)`", member.NameSpan);
-                return Failed("AN2039", $"`{symbol.Name}` has no member `{member.Name}`", member.NameSpan);
+                return Failed("AN2039", $"`{symbol.Name}` has no member `{member.Name}`" + Suggestions.DidYouMean(member.Name, symbol.MemberNames()), member.NameSpan);
             }
             return Failed("AN2039", $"a `{Show(target.Type)}` has no member `{member.Name}`", member.NameSpan);
         }
@@ -2002,7 +2011,7 @@ namespace Antril.Binding
                     var candidates = owner.FindMethods(name.Name);
                     var functions = ModuleFunctions(name.Name);
                     if (candidates.Count == 0 && functions.Count == 0)
-                        return Failed("AN2045", $"unknown function `{name.Name}`", name.Span);
+                        return Failed("AN2045", $"unknown function `{name.Name}`" + Suggestions.DidYouMean(name.Name, owner.MemberNames().Concat(modules.SelectMany(m => m.Methods.Keys)).Concat(scope.Picked.Keys)), name.Span);
                     var all = functions.Count == 0 ? candidates : candidates.Count == 0 ? functions : candidates.Concat(functions.Where(f => !candidates.Contains(f))).ToList();
                     if (ResolveCall(all, call.Arguments, call.Span, $"`{name.Name}`", m => binder.AncestorArguments(owner.Type, m.Owner), TypeArguments(name.TypeArguments)) is not { } chosen)
                         return new H.DefaultExpr(ErrorType);
@@ -2390,7 +2399,7 @@ namespace Antril.Binding
                     return Invoke(property, arguments, span, nameSpan);
                 if (symbol.IsEnum && name == "ToString" && arguments.Length == 0 && EnumText(receiver, symbol) is { } text)
                     return text;
-                return Failed("AN2053", $"`{symbol.Name}` has no method `{name}`", nameSpan);
+                return Failed("AN2053", $"`{symbol.Name}` has no method `{name}`" + Suggestions.DidYouMean(name, symbol.MemberNames()), nameSpan);
             }
             // The type's own methods come first; when none of them takes the call and an extension has a method of the
             // name that does, the extension's is called (`type.GetMethod("F", typeof(str))` with an extension's variadic one).
