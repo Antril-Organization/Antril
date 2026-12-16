@@ -411,6 +411,311 @@ public sealed class WebPlatformTests : CheckedTest
         }
         """;
 
+    private const string Programs = """
+        import System;
+        import System.Collections;
+        import System.Diagnostics;
+        import System.IO;
+        import System.Net;
+        import System.Threading;
+
+        // What this program does when it starts itself.
+        Child(str[] args) : i32
+        {
+            str what = args[0];
+            if (what == "echo")
+            {
+                HandleStream input = new HandleStream(0, "input", true, false);
+                HandleStream output = new HandleStream(1, "output", false, true);
+                u8[] buffer = new u8[8192];
+                loop (true)
+                {
+                    i32 n = input.Read(buffer, 0, buffer.Length);
+                    if (n <= 0)
+                        return 7;
+                    output.Write(buffer, 0, n);
+                }
+            }
+            if (what == "args")
+            {
+                loop (i32 i = 1..args.Length)
+                    Console.WriteLine("[" + args[i] + "]");
+                return 0;
+            }
+            if (what == "leave")
+            {
+                // Ends, and leaves another that holds its output.
+                Console.WriteLine("left");
+                ProcessStartInfo info = new ProcessStartInfo(Environment.ProcessPath, "sleep");
+                info.MergeStandardError = true;
+                Process.Start(info);
+                return 0;
+            }
+            if (what == "sleep")
+            {
+                Console.Error.WriteLine("asleep");
+                Thread.Sleep(20000);
+            }
+            return what == "end" ? 3 : 0;
+        }
+
+        Main(str[] args) : i32
+        {
+            if (args.Length > 0)
+                return Child(args);
+            str me = Environment.ProcessPath;
+
+            // More than any pipe holds, both ways at once.
+            str text = "0123456789abcdef".Repeat(1 << 17);
+            ProcessResult echoed = Process.Run(new ProcessStartInfo(me, "echo"), 60000, text);
+            Console.WriteLine("echo " + (echoed.Output == text) + " " + echoed.ExitCode + " " + echoed.TimedOut);
+
+            // One that never reads what it is sent: its time counts all the same.
+            i64 since = Environment.TickCount64;
+            ProcessStartInfo deaf = new ProcessStartInfo(me, "sleep");
+            deaf.RedirectStandardError = true;
+            ProcessResult late = Process.Run(deaf, 1500, text);
+            Console.WriteLine("deaf " + late.TimedOut + " " + (Environment.TickCount64 - since < 12000) + " " + late.Error.Trim());
+
+            List<str> words = new List<str>();
+            words.Add("a b");
+            words.Add("it's $HOME; \"x\\");
+            words.Add("");
+            words.Add("ñ*");
+            words.Insert(0, "args");
+            Console.WriteLine(Process.Run(me, ProcessStartInfo.Join(words)).Output.Replace("\r", "").Trim());
+
+            // It ended, what it started did not: killed with it, and what was written is there.
+            since = Environment.TickCount64;
+            ProcessStartInfo tree = new ProcessStartInfo(me, "leave");
+            tree.KillTree = true;
+            ProcessResult left = Process.Run(tree, 0 + 3000);
+            Console.WriteLine("tree " + left.Output.Trim() + " " + (Environment.TickCount64 - since < 12000));
+
+            // Eight threads that wait for the same program are told the same.
+            Process waited = Process.Start(me, "end");
+            AtomicI64 codes = new AtomicI64();
+            List<Thread> threads = new List<Thread>();
+            loop (i32 i = 0..8)
+            {
+                Thread thread = new Thread(() => { if (waited.PollExit(20000)) codes.Add(1); });
+                thread.Start();
+                threads.Add(thread);
+            }
+            loop (Thread one in threads)
+                one.Join();
+            Console.WriteLine("waited " + codes.Load() + " " + waited.WaitForExit());
+
+            // Writing to one that has ended is an error, not this program's end.
+            ProcessStartInfo gone = new ProcessStartInfo(me, "end");
+            gone.RedirectStandardInput = true;
+            Process ended = Process.Start(gone);
+            ended.PollExit(20000);
+            str wrote = "written";
+            try { ended.StandardInput.Write(text.Units(), 0, text.Length); } catch (IOError e) { wrote = "refused"; }
+            Console.WriteLine("to nobody " + wrote);
+
+            // A pipe of a program let go of is not the next one's.
+            ProcessStartInfo first = new ProcessStartInfo(me, "end");
+            first.RedirectStandardError = true;
+            Process old = Process.Start(first);
+            HandleStream oldError = old.StandardError;
+            old.Close();
+            first.Arguments = "sleep";
+            Process next = Process.Start(first);
+            str read = "read";
+            try { read = "read " + oldError.Read(new u8[10], 0, 10); } catch (IOError e) { read = "refused"; }
+            Console.WriteLine("an old pipe " + read);
+
+            // Closed by one thread while another reads it: the reader is told.
+            AtomicI64 told = new AtomicI64();
+            Thread reader = new Thread(() =>
+            {
+                try { next.Output.Read(new u8[10], 0, 10); told.Add(1); } catch (IOError e) { told.Add(1); }
+            });
+            reader.Start();
+            Thread.Sleep(200);
+            next.Kill();
+            next.Close();
+            Console.WriteLine("told " + reader.Join(10000) + " " + told.Load());
+
+            try { new TcpListener("127.0.0.1\0", 0); Console.WriteLine("listens"); } catch (Exception e) { Console.WriteLine("no address"); }
+            File.WriteAllText("from.txt", "1");
+            File.WriteAllText("to.txt", "2");
+            str moved = "moved";
+            try { File.Move("from.txt", "to.txt"); } catch (IOError e) { moved = "kept"; }
+            Console.WriteLine("over another " + moved + " " + File.ReadAllText("to.txt"));
+            File.Move("from.txt", "new.txt");
+            Console.WriteLine("to nothing " + File.Exists("from.txt") + " " + File.ReadAllText("new.txt"));
+            File.Delete("new.txt");
+            File.Delete("to.txt");
+            return 0;
+        }
+        """;
+
+    private const string Edges = """
+        import System;
+        import System.IO;
+        import System.IO.Compression;
+        import System.Net;
+        import System.Text;
+        import System.Text.Markdown;
+        import System.Web.Server;
+
+        Refused(func<> act) : str
+        {
+            try { act(); } catch (Exception e) { return "refused"; }
+            return "taken";
+        }
+
+        Main() : i32
+        {
+            // A whole number is one however it is written; a fraction an f64 does not show is none.
+            JsonValue numbers = JsonValue.Parse("[9007199254740993.0, 1e18, 25.50e2, -9223372036854775808.0]");
+            Console.WriteLine(numbers.At(0).AsInteger + " " + numbers.At(1).AsInteger + " " + numbers.At(2).AsInteger + " " + numbers.At(3).AsInteger);
+            Console.WriteLine("fraction " + Refused(() => { i64 n = JsonValue.Parse("1.00000000000000000001").AsInteger; }));
+
+            // Time that grows with the square of the text would take minutes here.
+            i64 since = Environment.TickCount64;
+            Console.WriteLine(WebUtility.HtmlDecode("&".Repeat(300000)).Length + " " + WebUtility.HtmlDecode("&lt;&amp;&#241;"));
+            MarkdownText.ToHtml("http://a" + ")".Repeat(60000), MarkdownOptions.ForVisitors());
+            str wide = MarkdownText.ToHtml("|a".Repeat(3000) + "|\n" + "|-".Repeat(3000) + "|\n" + "|x|\n".Repeat(3000), MarkdownOptions.ForVisitors());
+            Console.WriteLine("quick " + (Environment.TickCount64 - since < 20000) + " small " + (wide.Length < 5000000));
+            MarkdownText.ToHtml("> [!NOTE\n> ] x", MarkdownOptions.ForVisitors());
+
+            // A name that leads out of the folder.
+            ZipWriter zip = new ZipWriter();
+            zip.Add("a/b.txt", "uno".Units());
+            u8[] packed = zip.ToArray();
+            u8[] commented = new u8[packed.Length + 4];
+            loop (i32 i = 0..packed.Length)
+                commented[i] = packed[i];
+            commented[packed.Length - 2] = 4;
+            commented[packed.Length] = 0x50;
+            commented[packed.Length + 1] = 0x4B;
+            commented[packed.Length + 2] = 5;
+            commented[packed.Length + 3] = 6;
+            Console.WriteLine("zip " + new ZipArchive(commented).Entries.Count);
+
+            // What signs in here is not sent to whom this one sends to.
+            HttpServer other = new HttpServer(c => c.Response.Text("[" + c.Request.Headers.Get("Authorization", "") + c.Request.Headers.Get("X-Key", "") + "] " + c.Request.Headers.Get("Accept", "")));
+            str far = "http://127.0.0.1:" + other.Listen("127.0.0.1", 0);
+            other.Start();
+            HttpServer server = new HttpServer(c =>
+            {
+                if (c.Request.Path == "/away")
+                    c.Response.Redirect(far + "/");
+                else if (c.Request.Path == "/here")
+                    c.Response.Redirect("/");
+                else
+                    c.Response.Text("[" + c.Request.Headers.Get("Authorization", "") + "]");
+            });
+            str near = "http://127.0.0.1:" + server.Listen("127.0.0.1", 0);
+            server.Start();
+            Console.WriteLine(HttpClient.Send(new HttpRequest("GET", near + "/away").With("Authorization", "secret").With("X-Key", "k").With("Accept", "text/plain")).Body);
+            Console.WriteLine(HttpClient.Send(new HttpRequest("GET", near + "/here").With("Authorization", "secret")).Body);
+            server.Stop(1000);
+            other.Stop(1000);
+            return 0;
+        }
+        """;
+
+    private const string Secure = """
+        import System;
+        import System.IO;
+        import System.Net;
+        import System.Net.Security;
+        import System.Threading;
+        import System.Web.Server;
+
+        // Takes what one end says to the other until it ends.
+        Pump(Stream from, Stream to)
+        {
+            u8[] buffer = new u8[8192];
+            try
+            {
+                loop (true)
+                {
+                    i32 n = from.Read(buffer, 0, buffer.Length);
+                    if (n <= 0)
+                        return;
+                    to.Write(buffer, 0, n);
+                    to.Flush();
+                }
+            }
+            catch (IOError e) { }
+        }
+
+        // A way to the server that sends the client's first message in records of 100 bytes, each on its own.
+        Splitting(i32 port) : i32
+        {
+            TcpListener listener = new TcpListener("127.0.0.1", 0);
+            Thread thread = new Thread(() =>
+            {
+                TcpClient client = listener.Accept();
+                TcpClient server = TcpClient.Connect("127.0.0.1", port);
+                u8[] head = new u8[5];
+                client.Stream.ReadExactly(head, 0, 5);
+                u8[] message = new u8[(i32)head[3] << 8 | (i32)head[4]];
+                client.Stream.ReadExactly(message, 0, message.Length);
+                loop (i32 at = 0; at < message.Length; at += 100)
+                {
+                    i32 size = message.Length - at < 100 ? message.Length - at : 100;
+                    u8[] record = new u8[5 + size];
+                    Array.Copy(head, 0, record, 0, 3);
+                    record[4] = (u8)size;
+                    Array.Copy(message, at, record, 5, size);
+                    server.Stream.Write(record, 0, record.Length);
+                    server.Stream.Flush();
+                }
+                Thread back = new Thread(() => Pump(server.Stream, client.Stream));
+                back.Start();
+                Pump(client.Stream, server.Stream);
+                server.Close();
+                back.Join();
+                client.Close();
+            });
+            thread.Start();
+            return listener.Port;
+        }
+
+        Ask(str url, TlsCertificate? trusted) : str
+        {
+            try
+            {
+                HttpRequest request = new HttpRequest("GET", url);
+                request.Trusted = trusted;
+                return HttpClient.Send(request).Body;
+            }
+            catch (Exception e) { return "refused"; }
+        }
+
+        Main() : i32
+        {
+            str pem = TlsCertificate.SelfSigned("localhost", 30);
+            str otherPem = TlsCertificate.SelfSigned("localhost", 30);
+            TlsCertificate first = TlsCertificate.FromPem(pem, pem);
+            TlsCertificate again = TlsCertificate.FromPem(pem, pem);
+            TlsCertificate other = TlsCertificate.FromPem(otherPem, otherPem);
+            TlsCertificate trusted = TlsCertificate.Public(pem);
+            HttpServer server = new HttpServer(c => c.Response.Text((c.Request.IsHttps ? "over TLS " : "in the clear ") + "ñ".Repeat(20000).Length));
+            i32 one = server.ListenTls("127.0.0.1", 0, again);
+            i32 two = server.ListenTls("127.0.0.1", 0, other);
+            server.Start();
+            str at = "https://localhost:" + one + "/";
+            Console.WriteLine(Ask(at, trusted));
+            Console.WriteLine("nobody vouches for it " + Ask(at, null));
+            Console.WriteLine("another's " + Ask(at, TlsCertificate.Public(otherPem)));
+            Console.WriteLine("each address its own " + Ask("https://localhost:" + two + "/", TlsCertificate.Public(otherPem)));
+            Console.WriteLine("in pieces " + Ask("https://localhost:" + Splitting(one) + "/", trusted));
+            first.Dispose();
+            Console.WriteLine("the same key still in use " + Ask(at, trusted));
+            Console.WriteLine("in the clear " + Ask("http://localhost:" + one + "/", trusted));
+            server.Stop(1000);
+            return 0;
+        }
+        """;
+
     private static readonly string[] Backends = OperatingSystem.IsWindows() ? ["llvm", "x64"] : ["llvm"];
 
     /// <summary>Builds <paramref name="source"/> with a back end: the program, or null (a failed check).</summary>
@@ -461,6 +766,71 @@ public sealed class WebPlatformTests : CheckedTest
                     nuevo
                     wrong 0
                     left false
+                    """);
+        }
+    }
+
+    /// <summary>Other programs run: their pipes all read and written at once, their time kept, what they started ended with them, a handle that was given back never another's.</summary>
+    [Fact]
+    public void Programs_that_run_others()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("Programs", Programs, backend) is { } exe)
+                Same($"{backend}: each one as it was asked", LarvaCommand.Execute(exe), """
+                    echo true 7 false
+                    deaf true true asleep
+                    [a b]
+                    [it's $HOME; "x\]
+                    []
+                    [ñ*]
+                    tree left true
+                    waited 8 3
+                    to nobody refused
+                    an old pipe refused
+                    told true 1
+                    no address
+                    over another kept 2
+                    to nothing false 1
+                    """);
+        }
+    }
+
+    /// <summary>Whole numbers however JSON writes them, hostile text that takes no longer than any other, and what a redirect to another site does not carry.</summary>
+    [Fact]
+    public void The_edges_of_what_comes_from_outside()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("Edges", Edges, backend) is { } exe)
+                Same($"{backend}: each one held", LarvaCommand.Execute(exe), """
+                    9007199254740993 1000000000000000000 2550 -9223372036854775808
+                    fraction refused
+                    300000 <&ñ
+                    quick true small true
+                    zip 1
+                    [] text/plain
+                    [secret]
+                    """);
+        }
+    }
+
+    /// <summary>TLS between a server and a client of Antril: whom the client trusts, a certificate for each address, a first message in pieces, a key two certificates share.</summary>
+    [Fact]
+    public void A_server_and_a_client_over_TLS()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "TLS is the system's, which programs use on Windows only");
+        foreach (string backend in Backends)
+        {
+            if (Build("Secure", Secure, backend) is { } exe)
+                Same($"{backend}: each one as it should", LarvaCommand.Execute(exe), """
+                    over TLS 40000
+                    nobody vouches for it refused
+                    another's refused
+                    each address its own over TLS 40000
+                    in pieces over TLS 40000
+                    the same key still in use over TLS 40000
+                    in the clear refused
                     """);
         }
     }
