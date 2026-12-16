@@ -1284,7 +1284,7 @@ namespace Antril.Binding
                     {
                         if (bag.Count == 0 || bag[^1].Code != "AN1107")
                             bag.Error("AN1014", $"unknown type `{named.Name}`"
-                                + (named.Name.Parts is [var alone] ? Suggestions.DidYouMean(alone, VisibleTypeNames(scope)) : ""), scope.Source, named.Span);
+                                + (named.Name.Parts is [var alone] ? Suggestions.OtherLanguage(alone) ?? Suggestions.DidYouMean(alone, VisibleTypeNames(scope)) : ""), scope.Source, named.Span);
                         return null;
                     }
                     else

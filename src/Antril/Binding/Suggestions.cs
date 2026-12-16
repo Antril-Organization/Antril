@@ -31,6 +31,30 @@ namespace Antril.Binding
             return best;
         }
 
+        /// <summary>
+        /// The end of a message for a type name of another language that Antril writes otherwise (<c>int</c>: <c>i32</c>),
+        /// or null.
+        /// </summary>
+        public static string? OtherLanguage(string name) => name switch
+        {
+            "int" or "Int32" => ": Antril writes `i32`",
+            "uint" or "UInt32" => ": Antril writes `u32`",
+            "long" or "Int64" => ": Antril writes `i64`",
+            "ulong" or "UInt64" => ": Antril writes `u64`",
+            "short" or "Int16" => ": Antril writes `i16`",
+            "ushort" or "UInt16" => ": Antril writes `u16`",
+            "byte" or "Byte" => ": Antril writes `u8`",
+            "sbyte" or "SByte" => ": Antril writes `i8`",
+            "float" or "Single" => ": Antril writes `f32`",
+            "double" or "Double" => ": Antril writes `f64`",
+            "boolean" or "Boolean" => ": Antril writes `bool`",
+            "string" or "String" => ": Antril writes `str`",
+            "object" or "Object" => ": Antril writes `any`",
+            "usize" or "size_t" => ": Antril writes `uptr`",
+            "isize" => ": Antril writes `iptr`",
+            _ => null,
+        };
+
         /// <summary>The end of a message that offers <paramref name="name"/>'s closest candidate, or nothing.</summary>
         public static string DidYouMean(string name, IEnumerable<string> candidates) =>
             Closest(name, candidates) is { } close ? $": did you mean `{close}`?" : "";
