@@ -214,7 +214,7 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
     public void Mistakes_of_declarations_are_one_diagnostic_each()
     {
         Refused("a conversion outside a type", "op (i64)(i32 m) => m;", "AN0022", "inside the type");
-        Refused("a property's body with braces of its own", "public class C { public: i32 P { foo { bar } } }", "AN0015", "found 'foo'");
+        Refused("a property's body with braces of its own", "public class C { public: i32 P { foo { bar } } }", "AN0015", "found `foo`");
         Refused("associativity given to a built-in operator", "public value V { public: i32 x; op +(V a, V b) : V associativity(Associativity.Right) => a; }", "AN1066", "`+` is built in");
         Refused("an associativity that is a number", "public value V { public: i32 x; op <+>(V a, V b) : V precedence(PrecedenceLevel.Additive) associativity(3) => a; }", "AN1069", "Associativity.Left");
         Refused("`derive` on a class's function", "public class C { public: derive F() : i32 => 1; }", "AN1425", "interface's function");
@@ -274,7 +274,7 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
         var missing = ProgramRun.Compile("F()\n{\n    i32 x = 1\n    i32 y = 2;\n}");
         Check("a `;` missing at a line's end: said after that line's last token", missing.Diagnostics.Count == 1
             && missing.Diagnostics[0].Source.LineColumn(missing.Diagnostics[0].Span.Start) == (4, 14)
-            && missing.Diagnostics[0].Message.Contains("after '1'", StringComparison.Ordinal), ProgramRun.Said(missing));
+            && missing.Diagnostics[0].Message.Contains("after `1`", StringComparison.Ordinal), ProgramRun.Said(missing));
         // One mistake, one error: what the parser expected next at the same place is not said again, and what follows is read.
         string[] once = ["F() { Foo(1, ; i32 y = 2; }", "F() { i32 x = (1 + ; }\nG() { }", "class C { public: M( { } N() { } }", "F() { i32[] a = [1, 2; i32 y = 2; }", "F() { if (x > ) { } i32 y = 2; }"];
         foreach (string broken in once)
@@ -285,6 +285,6 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
         var two = ProgramRun.Compile("class C { public: i32 x = ; M() { } N() : i32 => 1 }\nH() { }");
         Check("two mistakes in a class, two errors (the members between them are read)", two.Diagnostics.Count == 2, ProgramRun.Said(two));
         var bare = ProgramRun.Compile("F()\n{\n    return\n}");
-        Check("a `return` with nothing after it: only its `;` is missing", bare.Diagnostics.Count == 1 && bare.Diagnostics[0].Message.Contains("after 'return'", StringComparison.Ordinal), ProgramRun.Said(bare));
+        Check("a `return` with nothing after it: only its `;` is missing", bare.Diagnostics.Count == 1 && bare.Diagnostics[0].Message.Contains("after `return`", StringComparison.Ordinal), ProgramRun.Said(bare));
     }
 }

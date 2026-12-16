@@ -40,7 +40,7 @@ namespace Antril.Syntax
         /// <summary>A number's type suffix (<c>12u32</c>, <c>1.5f32</c>): the keyword written, or null.</summary>
         public string? Suffix { get; init; }
 
-        public override string ToString() => Kind == TokenKind.EndOfFile ? "end of file" : $"'{Text}'";
+        public override string ToString() => Kind == TokenKind.EndOfFile ? "end of file" : $"`{Text}`";
     }
 
     /// <summary>
@@ -358,7 +358,7 @@ namespace Antril.Syntax
             };
             if (kind == TokenKind.EndOfFile)
             {
-                diagnostics.Error("AN0001", $"unexpected character '{c}'", source, Span(start));
+                diagnostics.Error("AN0001", $"unexpected character `{c}`", source, Span(start));
                 return null;
             }
             return new Token(kind, new TextSpan(start, position - start), Punctuation[(int)kind]);
@@ -453,31 +453,31 @@ namespace Antril.Syntax
             {
                 while (char.IsAsciiLetterOrDigit(Peek()) || Peek() == '_')
                     position++;
-                diagnostics.Error("AN0003", $"invalid number '{text[start..position]}'", source, Span(start));
+                diagnostics.Error("AN0003", $"invalid number `{text[start..position]}`", source, Span(start));
                 return new Token(TokenKind.Integer, Span(start), text[start..position], BigInteger.Zero);
             }
             string literal = text[start..position];
             if (digits.Length == 0)
             {
-                diagnostics.Error("AN0003", $"invalid number '{literal}'", source, Span(start));
+                diagnostics.Error("AN0003", $"invalid number `{literal}`", source, Span(start));
                 return new Token(TokenKind.Integer, Span(start), literal, BigInteger.Zero);
             }
             // `1.5i32`: a fraction or an exponent makes a float, which an integer type does not name (write `(i32)1.5`).
             if (isFloat && suffix is ['i' or 'u', ..])
             {
-                diagnostics.Error("AN0003", $"invalid number '{literal}': a number with a fraction or an exponent is a float (an integer suffix does not fit it)", source, Span(start));
+                diagnostics.Error("AN0003", $"invalid number `{literal}`: a number with a fraction or an exponent is a float (an integer suffix does not fit it)", source, Span(start));
                 return new Token(TokenKind.Float, Span(start), literal, 0.0);
             }
             if (isFloat && radix != 10)
             {
-                diagnostics.Error("AN0003", $"invalid number '{literal}': a float is written in decimal", source, Span(start));
+                diagnostics.Error("AN0003", $"invalid number `{literal}`: a float is written in decimal", source, Span(start));
                 return new Token(TokenKind.Float, Span(start), literal, 0.0) { Suffix = suffix };
             }
             if (isFloat)
             {
                 string written = digits.ToString();
                 if (ExponentOutOfRange(written))
-                    diagnostics.Error("AN0041", $"number out of range: the exponent of '{literal}' is beyond ±{MaxExponent} (no float holds it)", source, Span(start));
+                    diagnostics.Error("AN0041", $"number out of range: the exponent of `{literal}` is beyond ±{MaxExponent} (no float holds it)", source, Span(start));
                 return new Token(TokenKind.Float, Span(start), literal, double.Parse(written, CultureInfo.InvariantCulture)) { Suffix = suffix };
             }
             BigInteger value = BigInteger.Zero;
