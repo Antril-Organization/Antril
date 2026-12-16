@@ -2,7 +2,7 @@
   "name": "antril",
   "displayName": "Antril",
   "description": "The Antril language for Larva: syntax highlighting, snippets, file icons and semantic colors for .ant files. Errors as you type, completion, navigation and the Run / Build commands come from the Larva extension (installed with it) and Antril's Larva language pack.",
-  "version": "0.9.0",
+  "version": "0.8.0",
   "publisher": "antril",
   "license": "UNLICENSED",
   "engines": {

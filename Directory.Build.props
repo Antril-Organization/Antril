@@ -7,5 +7,7 @@
     <LarvaRoot Condition="'$(LarvaRoot)' == ''">$(MSBuildThisFileDirectory)..\Larva\</LarvaRoot>
     <!-- The compiler's own speed: optimized code in every configuration (Debug keeps its symbols for debugging). -->
     <Optimize>true</Optimize>
+    <!-- Larva's version is Antril's: one number for the toolchain, the language and the extensions (Larva's VERSION file). -->
+    <Version Condition="Exists('$(LarvaRoot)VERSION')">$([System.IO.File]::ReadAllText('$(LarvaRoot)VERSION').Trim())</Version>
   </PropertyGroup>
 </Project>
