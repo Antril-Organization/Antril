@@ -3115,7 +3115,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     System.Net.TcpClient c = listener.Accept();
                     str request = c.Read(1024);
-                    c.Write(request.StartsWith("GET /x HTTP/1.0") ? "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello" : "HTTP/1.1 400 Bad\r\n\r\n");
+                    c.Write(request.StartsWith("GET /x HTTP/1.1") ? "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello" : "HTTP/1.1 400 Bad\r\n\r\n");
                     c.Close();
                 });
                 server.Start();
@@ -3124,6 +3124,33 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 listener.Close();
                 r += response.Status == 200 ? 10 : 0;
                 r += response.Body == "hello" ? 100 : 0;
+                return r;
+            }
+
+            public FilesMore() : i32
+            {
+                i32 r = 0;
+                str root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "antril-files-" + System.Environment.TickCount64);
+                System.IO.Directory.CreateDirectory(root + "/a");
+                System.IO.File.WriteAllText(root + "/a/1.txt", "uno");
+                System.IO.File.Copy(root + "/a/1.txt", root + "/a/2.txt");
+                r += System.IO.File.GetLength(root + "/a/2.txt") == 3 && !System.IO.File.IsLink(root + "/a/2.txt") ? 1 : 0;
+                bool refused = false;
+                try
+                {
+                    System.IO.File.Move(root + "/a/1.txt", root + "/a/2.txt");
+                }
+                catch (IOError e)
+                {
+                    refused = true;
+                }
+                r += refused ? 10 : 0;
+                System.IO.File.Move(root + "/a/1.txt", root + "/b.txt", true);
+                r += System.IO.Directory.GetAllFiles(root).Count == 2 ? 100 : 0;
+                str full = System.IO.Path.GetFullPath(root + "/a/../b.txt");
+                r += System.IO.File.Exists(full) && full.IndexOf("..") < 0 ? 1000 : 0;
+                System.IO.Directory.Delete(root, true);
+                r += System.IO.Directory.Exists(root) ? 0 : 10000;
                 return r;
             }
 
@@ -3442,7 +3469,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 return r;
             }
 
-            public HttpUrls() : i32 => (UrlRejects("https://example.com/") ? 1 : 0) + (UrlRejects("http://:/") ? 10 : 0) + (UrlRejects("http://host:abc/") ? 100 : 0) + (UrlRejects("http:///path") ? 1000 : 0);
+            public HttpUrls() : i32 => (UrlRejects("ftp://example.com/") ? 1 : 0) + (UrlRejects("http://:/") ? 10 : 0) + (UrlRejects("http://host:abc/") ? 100 : 0) + (UrlRejects("http:///path") ? 1000 : 0);
 
             class Vacant
             {
@@ -4092,7 +4119,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("RegexEscapes", 11111, "Regex: `\\1`, `\\x41`, `\\u0041`, `\\p` (in a class too) are ArgumentErrors; escaped punctuation and `\\n \\t` stay; `\\b` and `\\B` are word boundaries (Match, IsMatch, Matches, Replace)"),
         ("FloatOrder", 11111, "CompareTo of f16/f32/f64/f128/f256 is a total order (nan above everything, equal to itself; -0 == +0), so Array.Sort and Lists.Sort order arrays with nans"),
         ("LogIntegers", 111, "Math.Log10/Log2/Log(x, base) of an integer below 1 (or in an integer base below 2) is an ArgumentError; of floats, -inf and nan as before"),
-        ("HttpUrls", 1111, "HttpClient.Get: `https://` is an ArgumentError (no TLS); an empty or non-numeric port and a missing host are ArgumentErrors, not `not a number`"),
+        ("HttpUrls", 1111, "HttpClient.Get: a scheme other than http and https is an ArgumentError; an empty or non-numeric port and a missing host are ArgumentErrors, not `not a number`"),
         ("ListVacated", 11111, "List.RemoveAt/Pop/RemoveAll/Clear (Stack.Pop, Queue.Dequeue) leave no reference in the slots they vacate (Items() past Count is null)"),
         ("RegexBacktracking", 11111, "Regex: `(a+)+b`, `(a|aa)+b`, `(?:a+a+)+b` and `(\\w+\\s?)+$` fail fast (failures of an iteration's end remembered per position), a repeated sequence `(?:ab)+` takes all its units, `needle\\d+`/`[0-9]+` found far into 200,000 units (first-unit prefilter), `^x` only at 0, empty matches, nullable bodies (`(a*)*b`), lazy and bounded group repeats"),
         ("JsonLarge", 11111, "JsonValue: a 20,000-member object built with Set (one replaced), written and read back in order (Count, KeyAt, ValueAt, Get, Has); a duplicate key past eight members replaces in place; objects of one shape (escaped keys too) read alike; control characters and quotes written as escapes; numbers past 15 digits"),
@@ -4153,6 +4180,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("ReactiveErrors", 1111, "an exception thrown inside an effect reaches the assignment that triggered it and leaves the effect runnable (`Reactive.Current` restored, the next change runs it again); one thrown inside `Reactive.Batch` reaches the caller and still runs the batch's effects once"),
         ("ComputedInBatch", 111, "a `computed` read inside `Reactive.Batch` is computed from the current values (not the stale one kept before the batch), while the effects reading it run once at the end"),
         ("Processes", 1111, "`System.Diagnostics.Process`: Run(command, arguments) with the output captured and the exit code, Start + ReadAll + WaitForExit, a program that cannot start throws IOError (cmd on Windows, /bin/sh elsewhere)"),
+        ("FilesMore", 11111, "File.Copy, Move (with and without replacing), GetLength and IsLink, Directory.GetAllFiles and Delete with what it has, Path.GetFullPath"),
         ("Network", 111, "`System.Net`: a TcpListener on a port the system picks, a TcpClient that connects to it, an echo through NetworkStream from a thread, and HttpClient.Get against a one-request HTTP server on another thread (status 200, body)"),
         ("Exchange", 1111, "`System.Runtime.Exchange`: packets (native memory, length + bytes) that carry strings and bytes between GC domains by copy: Pack(str)/PackBytes(u8[]), Length, Text and Bytes (which copy into this domain and free the packet), the empty packet"),
         ("ValueLayouts", 1111111, "`[ValueLayout]` / `[FieldOffset]`: an explicit union (i64, f64 and two u32 halves over the same bytes), `Pack = 1` (7 bytes, an unaligned u32), `Size = 32` with a nested laid-out value and an inline array at given offsets inside an ordinary value, copies, writes seen through pointers"),

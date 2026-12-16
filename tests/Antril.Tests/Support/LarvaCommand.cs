@@ -46,9 +46,20 @@ internal static class LarvaCommand
     public static (int Code, string Output) Run(params string[] arguments) => Run(null, null, arguments);
 
     /// <summary>Runs a program built by a test: what it printed (waiting for it to end, killing it when it does not).</summary>
-    public static string Execute(string exe)
+    public static string Execute(string exe) => Execute(exe, null);
+
+    /// <summary>The same, with <paramref name="environment"/> on top of the process's, in the program's folder, its text read as UTF-8.</summary>
+    public static string Execute(string exe, IReadOnlyDictionary<string, string>? environment)
     {
-        using var process = Process.Start(new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false })!;
+        var start = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        if (environment is not null)
+        {
+            start.WorkingDirectory = Path.GetDirectoryName(exe)!;
+            start.StandardOutputEncoding = System.Text.Encoding.UTF8;
+            foreach (var (name, value) in environment)
+                start.Environment[name] = value;
+        }
+        using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
         var output = process.StandardOutput.ReadToEndAsync();
         if (!process.WaitForExit(30_000))
