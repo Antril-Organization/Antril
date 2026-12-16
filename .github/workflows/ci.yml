@@ -65,3 +65,28 @@ jobs:
           name: antril-test-reports
           path: ${{ runner.temp }}/antril-tests
           if-no-files-found: ignore
+      # The phases of `larva build` on a large program (the frontend is this repository's), against the last measure on
+      # prod: relative to a fixed piece of work timed on the same runner, so a slower runner is not a slower compiler
+      # (Larva's tools/bench.ps1).
+      - name: Last measure of the build phases on prod
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/bench
+          key: antril-bench-${{ github.run_id }}
+          restore-keys: antril-bench-
+      - name: Build phases against prod's
+        env:
+          LARVA_LANGUAGES: ${{ github.workspace }}/Antril/artifacts/pack
+        working-directory: Larva
+        shell: pwsh
+        run: ./tools/bench.ps1 -Larva Larva.Cli/bin/Debug/net10.0/larva.exe -Out "${{ runner.temp }}/bench/now.json" -Baseline "${{ runner.temp }}/bench/prod.json"
+      - name: Keep the measure as prod's
+        if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
+        shell: pwsh
+        run: Copy-Item "${{ runner.temp }}/bench/now.json" "${{ runner.temp }}/bench/prod.json" -Force
+      - name: Save the measure
+        if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/bench
+          key: antril-bench-${{ github.run_id }}
