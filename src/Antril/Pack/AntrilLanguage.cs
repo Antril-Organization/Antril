@@ -74,6 +74,8 @@ namespace Antril.Pack
             "lsp.definition" => At(parameters, Definition),
             "lsp.references" => At(parameters, References),
             "lsp.signatures" => At(parameters, Signatures),
+            "lsp.folding" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Folding(a.Text) : new JsonArray(),
+            "lsp.hints" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Hints(a) : new JsonArray(),
             "lsp.symbols" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Symbols(a.Outline) : new JsonArray(),
             "lsp.tokens" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? SemanticTokens(a) : new JsonObject { ["data"] = new JsonArray() },
             "lsp.workspaceSymbols" => WorkspaceSymbols(parameters["query"]?.GetValue<string>() ?? ""),
@@ -835,6 +837,126 @@ namespace Antril.Pack
                 signatures.Add((JsonNode)entry);
             }
             return new JsonObject { ["signatures"] = signatures, ["activeSignature"] = help.ActiveSignature, ["activeParameter"] = help.ActiveParameter };
+        }
+
+        /// <summary>
+        /// The places a block can be folded: each pair of braces on different lines (to the line before its <c>}</c>, which
+        /// stays in sight), and each run of imports.
+        /// </summary>
+        private static JsonArray Folding(string text)
+        {
+            var ranges = new JsonArray();
+            var tokens = Lexer.Tokenize(new SourceText(text, "folding.ant"), new DiagnosticBag());
+            var lines = LineStarts(text);
+            var open = new Stack<int>();
+            int importsFrom = -1, importsTo = -1;
+            foreach (var token in tokens)
+            {
+                int line = LineOf(lines, token.Span.Start);
+                if (token.Kind == TokenKind.OpenBrace)
+                    open.Push(line);
+                else if (token.Kind == TokenKind.CloseBrace && open.Count > 0 && open.Pop() is int from && line - 1 > from)
+                    ranges.Add((JsonNode)new JsonObject { ["startLine"] = from, ["endLine"] = line - 1 });
+                if (token.Kind == TokenKind.Import)
+                {
+                    if (importsFrom < 0)
+                        importsFrom = line;
+                    importsTo = line;
+                }
+                else if (importsFrom >= 0 && token.Kind is not (TokenKind.Identifier or TokenKind.Dot or TokenKind.Semicolon))
+                {
+                    if (importsTo > importsFrom)
+                        ranges.Add((JsonNode)new JsonObject { ["startLine"] = importsFrom, ["endLine"] = importsTo, ["kind"] = "imports" });
+                    importsFrom = -1;
+                }
+            }
+            return ranges;
+        }
+
+        /// <summary>
+        /// The names of the parameters literal arguments are given to (<c>Resize(/*width:*/ 640, /*height:*/ 480)</c>): a
+        /// name or a variable already says what it is, a literal does not. Not for a method of one parameter (its name says
+        /// that) nor for the values of a <c>params</c> array.
+        /// </summary>
+        private static JsonArray Hints(AntrilAnalysis analysis)
+        {
+            var hints = new JsonArray();
+            string text = analysis.Text;
+            var tokens = Lexer.Tokenize(new SourceText(text, "hints.ant"), new DiagnosticBag());
+            for (int i = 0; i + 1 < tokens.Count; i++)
+            {
+                if (tokens[i].Kind != TokenKind.Identifier || tokens[i + 1].Kind != TokenKind.OpenParen
+                    || analysis.SymbolAt(tokens[i].Span.Start) is not { } symbol)
+                    continue;
+                // The arguments: their first and last tokens, split at the commas of this call's own parentheses.
+                var arguments = new List<(int First, int Last)>();
+                int depth = 0, first = i + 2;
+                for (int j = i + 1; j < tokens.Count; j++)
+                {
+                    var kind = tokens[j].Kind;
+                    if (kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace or TokenKind.InterpolationStart)
+                        depth++;
+                    else if (kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.InterpolationEnd)
+                        depth--;
+                    if (depth != 0 && !(depth == 1 && kind == TokenKind.Comma))
+                        continue;
+                    if (j > first)
+                        arguments.Add((first, j - 1));
+                    first = j + 1;
+                    if (depth == 0)
+                        break;
+                }
+                IReadOnlyList<Parameter>? parameters = null;
+                if (symbol.Member is { Method: not null } member)
+                {
+                    var own = member.Parameters.ToList();
+                    // A method of an extension block takes its receiver first.
+                    if (member.Type.IsExtension && !member.Type.IsStatic && own.Count > 0)
+                        own.RemoveAt(0);
+                    parameters = own;
+                }
+                else if (i > 0 && tokens[i - 1].Kind == TokenKind.New && symbol.CatalogType is { } type
+                    && type.Members(inherited: false).Where(m => m.Member.Kind == CatalogMemberKind.Constructor && m.Parameters.Length == arguments.Count).ToList() is [var constructor])
+                    parameters = constructor.Parameters; // `new T(…)`: the one constructor that takes as many arguments
+                if (parameters is null || parameters.Count < 2)
+                    continue;
+                for (int a = 0; a < arguments.Count && a < parameters.Count; a++)
+                {
+                    if ((parameters[a].Flags & ParameterFlags.Params) != 0)
+                        break;
+                    if (!IsLiteral(tokens, arguments[a].First, arguments[a].Last))
+                        continue;
+                    var (line, character) = Position(text, tokens[arguments[a].First].Span.Start);
+                    hints.Add((JsonNode)new JsonObject
+                    {
+                        ["line"] = line, ["character"] = character, ["label"] = parameters[a].Name + ":", ["kind"] = 2, ["paddingRight"] = true,
+                    });
+                }
+            }
+            return hints;
+
+            static bool IsLiteral(List<Token> tokens, int first, int last)
+            {
+                if (first == last)
+                    return tokens[first].Kind is TokenKind.Integer or TokenKind.Float or TokenKind.String or TokenKind.Char or TokenKind.True or TokenKind.False or TokenKind.Null;
+                return last == first + 1 && tokens[first].Kind == TokenKind.Minus && tokens[last].Kind is TokenKind.Integer or TokenKind.Float
+                    || tokens[first].Kind == TokenKind.InterpolationStart && tokens[last].Kind == TokenKind.InterpolationEnd;
+            }
+        }
+
+        private static int[] LineStarts(string text)
+        {
+            var starts = new List<int> { 0 };
+            for (int i = 0; i < text.Length; i++)
+                if (text[i] == '\n')
+                    starts.Add(i + 1);
+            return [.. starts];
+        }
+
+        private static int LineOf(int[] starts, int offset)
+        {
+            int found = Array.BinarySearch(starts, offset);
+            return found >= 0 ? found : ~found - 1;
         }
 
         private static int SymbolKind(CompletionKind kind) => kind switch

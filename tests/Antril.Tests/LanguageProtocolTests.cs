@@ -319,6 +319,10 @@ public sealed class LanguageProtocolTests : CheckedTest
         var names = symbols.Select(s => s!["name"]!.GetValue<string>()).ToList();
         Check("symbols: the document's outline, members under their type", names.Contains("Point") && names.Contains("Color") && names.Contains("Main") && point!["kind"]!.GetValue<int>() == 5
             && (point["children"] as JsonArray)!.Select(c => c!["name"]!.GetValue<string>()).Contains("Sum") && point["range"]!["start"]!["line"]!.GetValue<int>() == 3, symbols.ToJsonString());
+        var folds = string.Join(" ", ((JsonArray)Ask("lsp.folding", new JsonObject { ["uri"] = uri })!).Select(f => $"{f!["startLine"]}-{f["endLine"]}{(f["kind"] is { } k ? ":" + k : "")}"));
+        Check("folding: each pair of braces on different lines, to the line before its `}`", folds == "4-11 17-22", folds);
+        var hints = string.Join(" ", ((JsonArray)Ask("lsp.hints", new JsonObject { ["uri"] = uri })!).Select(h => $"{h!["line"]}:{h["character"]}{h["label"]}"));
+        Check("hints: the parameters' names before literal arguments", hints == "18:24x: 18:27y: 20:23by: 20:26over:", hints);
         Check("symbols of a document never analyzed: none", ((JsonArray)Ask("lsp.symbols", new JsonObject { ["uri"] = "file:///other.ant" })!).Count == 0);
 
         var data = (Ask("lsp.tokens", new JsonObject { ["uri"] = uri })!["data"] as JsonArray)!.Select(n => n!.GetValue<int>()).ToList();
