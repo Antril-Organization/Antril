@@ -327,7 +327,7 @@ public sealed class ServicesTests : CheckedTest
         Check($"each kind of name has its token type ({cases.Length} kinds: struct, exception, attribute, bitflags, field, constant, function…)", wrong.Count == 0, string.Join("; ", wrong));
 
         // A name reads the same where it is declared and where it is used: the same kind, static or not, read-only or not.
-        const string alike = "import System;\n\ninto namespace Shop\n{\n    i32 hits = 0;\n    public static class Tools\n    {\n        public:\n            Half(i32 n) : i32 => n / 2;\n    }\n    public class Box\n    {\n        i32 count;\n        public:\n            static Make() : Box => new Box();\n            Grow() { count++; }\n            i32 Size { get => count; }\n            i32 Room { get => count; set => count = value; }\n    }\n    ext(i32 n)\n    {\n        public:\n            Twice() : i32 => n * 2;\n    }\n    static ext(i32)\n    {\n        public:\n            Answer() : i32 => 42;\n    }\n    Main() : i32\n    {\n        hits++;\n        Box b = Box.Make();\n        b.Grow();\n        b.Room = b.Size;\n        return Tools.Half(4) + hits + 3.Twice() + i32.Answer() + b.Room;\n    }\n}\n";
+        const string alike = "import System;\n\ninto namespace Shop\n{\n    i32 hits = 0;\n    public static class Tools\n    {\n        public:\n            Half(i32 n) : i32 => n / 2;\n    }\n    public class Box\n    {\n        i32 count;\n        public:\n            static Make() : Box => new Box();\n            Grow() { count++; }\n            i32 Size { get => count; }\n            i32 Room { get => count; set => count = value; }\n    }\n    ext(i32 n)\n    {\n        public:\n            Twice() : i32 => n * 2;\n    }\n    static ext(i32)\n    {\n        public:\n            Answer() : i32 => 42;\n    }\n    Main() : i32\n    {\n        const i32 limit = 3;\n        hits += limit;\n        Box b = Box.Make();\n        b.Grow();\n        b.Room = b.Size;\n        return Tools.Half(4) + hits + 3.Twice() + i32.Answer() + b.Room;\n    }\n}\n";
         var alikeTokens = workspace.Analyze(new SourceText(alike, "alike.ant")).Tokens;
         string Seen(string word, int nth)
         {
@@ -348,6 +348,7 @@ public sealed class ServicesTests : CheckedTest
             ("Twice", 1, "Method", "an extension's method (called on its receiver)"),
             ("Answer", 1, "Method+static", "a `static ext` block's method"),
             ("Main", 0, "Function", "a namespace's function"),
+            ("limit", 1, "Variable+readonly", "a `const` local"),
         ];
         var unlike = pairs.Where(p => Seen(p.Word, 0) != p.Expected || Seen(p.Word, p.Used) != p.Expected)
             .Select(p => $"{p.What} `{p.Word}`: declared {Seen(p.Word, 0)}, used {Seen(p.Word, p.Used)}, not {p.Expected}").ToList();

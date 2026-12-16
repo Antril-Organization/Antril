@@ -495,7 +495,7 @@ namespace Antril.Binding
             containers.RemoveAt(containers.Count - 1);
         }
 
-        private int Declare(string name, H.HirType type, TextSpan span)
+        private int Declare(string name, H.HirType type, TextSpan span, bool isConst = false)
         {
             foreach (var level in scopes)
             {
@@ -514,7 +514,7 @@ namespace Antril.Binding
             scopes[^1][name] = index;
             if (recorder is not null && !name.StartsWith('$'))
             {
-                recorder.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false));
+                recorder.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false) { Const = isConst });
                 localSpans[index] = span;
             }
             return index;
@@ -932,7 +932,7 @@ namespace Antril.Binding
             H.Expr value = constant is not null ? new H.LiteralExpr(constant, type)
                 : bag.Count > before ? new H.DefaultExpr(ErrorType) // the constant evaluation said what is wrong (an overflow)
                 : Convert(Expression(initializer, type), type, initializer.Span);
-            int index = Declare(local.Name, type, local.NameSpan);
+            int index = Declare(local.Name, type, local.NameSpan, isConst: true);
             localConstants[index] = (constant, type);
             return new H.LocalStmt(index, value);
         }
@@ -1045,7 +1045,7 @@ namespace Antril.Binding
             switch (bound)
             {
                 case H.LocalExpr l when localSpans.TryGetValue(l.Local, out var declared):
-                    recorder.Add(new RecordedSpan(source, span, RecordedKind.Local) { Type = l.Type, Name = locals[l.Local].Name, Declared = declared });
+                    recorder.Add(new RecordedSpan(source, span, RecordedKind.Local) { Type = l.Type, Name = locals[l.Local].Name, Declared = declared, Const = localConstants.ContainsKey(l.Local) });
                     break;
                 case H.ParamExpr p:
                     recorder.Add(new RecordedSpan(source, span, RecordedKind.Parameter) { Type = p.Type, Name = method.ParameterNames[p.Parameter], Declared = method.NameSpan });

@@ -934,7 +934,7 @@ namespace Antril.Services
                 switch (span.Kind)
                 {
                     case RecordedKind.Local:
-                        Add(span.Span.Start, span.Span.Length, SemanticKind.Variable);
+                        Add(span.Span.Start, span.Span.Length, SemanticKind.Variable, span.Const ? SemanticModifiers.Readonly : SemanticModifiers.None);
                         break;
                     case RecordedKind.Parameter:
                         Add(span.Span.Start, span.Span.Length, SemanticKind.Parameter);
@@ -959,7 +959,7 @@ namespace Antril.Services
             foreach (var local in locals)
             {
                 if (!local.Parameter && local.Declared.Length == local.Name.Length && text.AsSpan(local.Declared.Start, local.Declared.Length).SequenceEqual(local.Name))
-                    Add(local.Declared.Start, local.Declared.Length, SemanticKind.Variable, SemanticModifiers.Declaration);
+                    Add(local.Declared.Start, local.Declared.Length, SemanticKind.Variable, SemanticModifiers.Declaration | (local.Const ? SemanticModifiers.Readonly : SemanticModifiers.None));
             }
             // Words that are keywords only where they stand (`const i32 x`, `import A from B`, `nameof(x)`): marked here, so
             // they read as keywords whatever the grammar makes of them.
