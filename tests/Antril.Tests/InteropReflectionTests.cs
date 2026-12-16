@@ -35,18 +35,18 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         ];
         foreach (var (what, source) in cases)
         {
-            var compiled = AntrilCompiler.Compile([.. CoreLibrary.Sources, new SourceText("import System;\n" + source, "apart.ant")], "Apart");
+            var compiled = CoreLibrary.CompileAgainst([new SourceText("import System;\n" + source, "apart.ant")], "Apart");
             Check($"{what}: the program compiles", compiled.Success, string.Join("; ", compiled.Diagnostics.Take(3)));
             if (!compiled.Success)
                 continue;
-            var lowered = HirLowerer.Lower(compiled.Assembly!);
+            var lowered = CoreLibrary.LinkAndLower(compiled, "Apart").Lowered!;
             string errors = string.Join("; ", lowered.Errors.Select(e => e.ToString()));
             Check($"{what}: refused, with what to do", !lowered.Success && errors.Contains("holds a nullable of a type parameter inside another type") && errors.Contains("`T : class`")
                 && errors.Contains("apart.ant"), errors[..Math.Min(400, errors.Length)]);
         }
         // The same with numbers for T, where both sides keep the value with a flag: nothing to refuse.
-        var numbers = AntrilCompiler.Compile([.. CoreLibrary.Sources, new SourceText("import System;\nCount<T>(T?[] items) : i32 => items.Length; Main() : i32 { i32?[] n = [1, null]; return Count(n); }", "numbers.ant")], "Numbers");
-        Check("with a number for T it lowers", numbers.Success && HirLowerer.Lower(numbers.Assembly!).Success);
+        var numbers = CoreLibrary.CompileAgainst([new SourceText("import System;\nCount<T>(T?[] items) : i32 => items.Length; Main() : i32 { i32?[] n = [1, null]; return Count(n); }", "numbers.ant")], "Numbers");
+        Check("with a number for T it lowers", numbers.Success && CoreLibrary.LinkAndLower(numbers, "Numbers").Lowered?.Success == true);
     }
 
     [Fact]
@@ -58,7 +58,8 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
 
     [Fact]
     public void Assemblies_and_documentation_program_prints_alike_on_the_VM_x64_and_LLVM() =>
-        RunPrinting(CoreLibrary.Sources, "assemblies and documentation", AssembliesSource, AssembliesExpected);
+        // Compiled whole with the library (a copy of its sources, so not against its .lva): the program counts one assembly.
+        RunPrinting([.. CoreLibrary.Sources], "assemblies and documentation", AssembliesSource, AssembliesExpected);
 
     [Fact]
     public void Nulls_and_any_program_prints_alike_on_the_VM_x64_and_LLVM() =>
@@ -517,13 +518,20 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
     private void RunPrinting(List<SourceText> library, string name, string source, string expected)
     {
         var watch = Stopwatch.StartNew();
-        var compiled = AntrilCompiler.Compile([.. library, new SourceText(source, name + ".ant")], "Item9");
+        // System.Core's own sources: the program is compiled against its .lva, and only what it reaches is lowered.
+        bool againstCore = ReferenceEquals(library, CoreLibrary.Sources);
+        var compiled = againstCore ? CoreLibrary.CompileAgainst([new SourceText(source, name + ".ant")], "Item9")
+            : AntrilCompiler.Compile([.. library, new SourceText(source, name + ".ant")], "Item9");
         Check($"the {name} program compiles", compiled.Success, string.Join("; ", compiled.Diagnostics.Take(6)));
         if (!compiled.Success)
             return;
         long frontend = watch.ElapsedMilliseconds;
         watch.Restart();
-        var lowered = HirLowerer.Lower(compiled.Assembly!);
+        var (linked, linkError) = againstCore ? CoreLibrary.LinkAndLower(compiled, "Item9") : (HirLowerer.Lower(compiled.Assembly!), null);
+        Check($"the {name} program links", linked is not null, linkError ?? "");
+        if (linked is null)
+            return;
+        var lowered = linked;
         Check($"the {name} program lowers", lowered.Success, string.Join("; ", lowered.Errors.Take(6)));
         if (!lowered.Success)
             return;
@@ -849,7 +857,6 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         import System;
         import System.Collections;
         import System.Reflection;
-        import System.Collections.Generic;
 
         into namespace ReflTest
         {

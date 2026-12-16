@@ -58,7 +58,7 @@ public sealed partial class ExtensionTests : CheckedTest
             Check($"snippet `{snippet.Name}`: a prefix of its own and a description", prefixes.Add(prefix) && snippet.Value.GetProperty("description").GetString()!.Length > 0, prefix);
             string inserted = Inserted(snippet.Value);
             string source = (inserted.StartsWith("import System;", StringComparison.Ordinal) ? "" : "import System;\n") + Placed(snippet.Name, inserted);
-            var result = AntrilCompiler.Compile([.. CoreLibrary.Sources, new SourceText(source, "snippet.ant")], "Snippet");
+            var result = CoreLibrary.CompileAgainst([new SourceText(source, "snippet.ant")], "Snippet");
             Check($"snippet `{snippet.Name}` ({prefix}) compiles as inserted", result.Success,
                 string.Join("; ", result.Diagnostics.Take(3).Select(d => d.ToString())) + "\n" + source);
         }

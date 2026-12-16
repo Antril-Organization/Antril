@@ -34,4 +34,22 @@ internal static class CoreLibrary
 
     /// <summary>System.Core as an editor loads it: its <c>.lva</c> read back (a new assembly each time).</summary>
     public static HirAssembly Read() => Larva.Hir.Encoding.LvaFormat.Read(Lva);
+
+    /// <summary>
+    /// A program compiled against System.Core as larva builds one: the library read from its <c>.lva</c> (compiled once
+    /// for the run), not its 16,000 lines compiled again with each program.
+    /// </summary>
+    public static AntrilResult CompileAgainst(IEnumerable<SourceText> program, string name) => AntrilCompiler.Compile([.. program], [Read()], name);
+
+    /// <summary>
+    /// <paramref name="compiled"/> (compiled with <see cref="CompileAgainst"/>) linked with System.Core and lowered as larva
+    /// build lowers it: of the library, only what the program reaches. Null, and the reason, when it does not link.
+    /// </summary>
+    public static (Larva.Hir.Lowering.LoweringResult? Lowered, string? Error) LinkAndLower(AntrilResult compiled, string name)
+    {
+        var linked = Larva.Hir.Linking.HirLinker.Link(name, [Lva, Larva.Hir.Encoding.LvaFormat.Write(compiled.Assembly!)]);
+        if (!linked.Success)
+            return (null, "does not link: " + string.Join("; ", linked.Errors.Take(6)));
+        return (Larva.Hir.Lowering.HirLowerer.Lower(linked.Assembly!, new Larva.Hir.Lowering.LoweringOptions { ReachedOnly = new HashSet<string> { "System.Core" } }), null);
+    }
 }
