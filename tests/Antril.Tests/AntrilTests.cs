@@ -959,8 +959,13 @@ public sealed unsafe class AntrilTests : CheckedTest
         var sequential = AntrilCompiler.Compile(files, "Big", parallel: false);
         long oneThread = watch.ElapsedMilliseconds;
         Check("one thread gives the same HIR", Larva.Hir.Text.HirPrinter.Print(sequential.Assembly!, types: true) == Larva.Hir.Text.HirPrinter.Print(result.Assembly!, types: true));
-        var t = result.Timings;
-        Check("the frontend runs at over 500,000 lines per second", lines * 1000L / Math.Max(1, frontend) > 500_000, $"{lines * 1000L / Math.Max(1, frontend):N0} lines/s");
+        long perSecond = lines * 1000L / Math.Max(1, frontend);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{lines:N0} lines: frontend {frontend} ms ({perSecond:N0} lines/s; {oneThread} ms on one thread), lexing {lexing} ms, parsing {parsing} ms, lowering {lowering} ms");
+        // Only a floor that catches the frontend becoming several times slower: a number of lines per second depends on the
+        // machine and on what else runs beside the test (it measured 230,000 to 500,000 on the same code). Slowdowns
+        // smaller than that are found by the CI's benchmark of the build phases (Larva's tools/bench.ps1), which compares
+        // with prod's last measure relative to a calibration timed on the same runner.
+        Check("the frontend runs at over 100,000 lines per second", perSecond > 100_000, $"{perSecond:N0} lines/s");
     }
 
     internal const string BenchSource = """
