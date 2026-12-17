@@ -323,6 +323,12 @@ public sealed class LanguageProtocolTests : CheckedTest
         Check("folding: each pair of braces on different lines, to the line before its `}`", folds == "4-11 17-22", folds);
         var hints = string.Join(" ", ((JsonArray)Ask("lsp.hints", new JsonObject { ["uri"] = uri })!).Select(h => $"{h!["line"]}:{h["character"]}{h["label"]}"));
         Check("hints: the parameters' names before literal arguments", hints == "18:24x: 18:27y: 20:23by: 20:26over:", hints);
+        // A lambda's parameters without a type: the type each was given, before its name (typed ones, a function's
+        // parameters, a match's arms: none).
+        const string lambdas = "import System;\n\nF() : i32\n{\n\tfunc<i32, i32> : i32 add = (a, b) => a + b;\n\tfunc<str> : i32 length = s => s.Length;\n\tfunc<i32> : i32 typed = (i32 n) => n;\n\treturn add(1, 2) + length(\"x\") + typed(3);\n}\n";
+        Analyze("file:///lambdas.ant", Path.Combine(Path.GetTempPath(), "lambdas.ant"), lambdas);
+        var lambdaHints = string.Join(" ", ((JsonArray)Ask("lsp.hints", new JsonObject { ["uri"] = "file:///lambdas.ant" })!).Select(h => $"{h!["line"]}:{h["character"]}{h["label"]}"));
+        Check("hints: a lambda's parameters' types", lambdaHints == "4:29i32 4:32i32 5:26str", lambdaHints);
         Check("symbols of a document never analyzed: none", ((JsonArray)Ask("lsp.symbols", new JsonObject { ["uri"] = "file:///other.ant" })!).Count == 0);
 
         var data = (Ask("lsp.tokens", new JsonObject { ["uri"] = uri })!["data"] as JsonArray)!.Select(n => n!.GetValue<int>()).ToList();
