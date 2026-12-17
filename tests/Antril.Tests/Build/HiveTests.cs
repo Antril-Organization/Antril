@@ -57,8 +57,8 @@ public sealed class HiveTests : CheckedTest
                raw: data/raw.bin
             """);
         string exe = Path.Combine(folder, "p.exe");
-        var (code, text) = Larva("build", "-o", exe, "--backend", "x64", Path.Combine(folder, "project.queen"));
-        Check("larva build P.queen (x64) succeeds", code == 0 && File.Exists(exe), text.Trim());
+        var (code, text) = Larva("build", "-o", exe, "--backend", Platform.Backend, Path.Combine(folder, "project.queen"));
+        Check($"larva build P.queen ({Platform.Backend}) succeeds", code == 0 && File.Exists(exe), text.Trim());
         if (code != 0)
             return;
         using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe) { RedirectStandardOutput = true })!;

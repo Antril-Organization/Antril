@@ -53,7 +53,7 @@ public sealed class EntryTests : CheckedTest
                 Main(i64 n) : i64 => n * 2;
             }
             """);
-        foreach (string backend in new[] { "llvm", "x64" })
+        foreach (string backend in Platform.NativeBackends)
         {
             string Build(string name)
             {
@@ -157,7 +157,7 @@ public sealed class EntryTests : CheckedTest
         File.WriteAllText(Path.Combine(root, "project.queen"), Project("T.Counter"));
         var (code, log) = LarvaCommand.Run(NoEnvironment, root, "build");
         Check("a gc: custom project builds", code == 0, log.Trim());
-        var (exit, output) = Start(Path.Combine(root, "bin", "Collected.exe"));
+        var (exit, output) = Start(Path.Combine(root, "bin", Platform.Exe("Collected")));
         Check("its collector is installed before Main, gives the memory, is asked and lets objects live",
             exit == 0 && output.Trim() == "199990000 200", $"exit {exit}: {output}");
 

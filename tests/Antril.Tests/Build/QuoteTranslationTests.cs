@@ -54,7 +54,7 @@ public sealed class QuoteTranslationTests : CheckedTest
             }
             """);
         string exe = Path.Combine(root, "bin", "ok.exe");
-        var (code, text) = LarvaCommand.Run("build", "--backend", "x64", "-o", exe, Path.Combine(root, "Lib.ant"), Path.Combine(root, "Main.ant"));
+        var (code, text) = LarvaCommand.Run("build", "--backend", Platform.Backend, "-o", exe, Path.Combine(root, "Lib.ant"), Path.Combine(root, "Main.ant"));
         Check("a program with quoted functions to translate builds", code == 0, text.Trim());
         if (code == 0)
         {
@@ -75,7 +75,7 @@ public sealed class QuoteTranslationTests : CheckedTest
             """);
         File.WriteAllText(Path.Combine(root, "Lib.ant"), Library.Replace("public class Box { public: i32 Size; new(i32 Size); }",
             "public class Box { public: i32 Size; new(i32 Size); Secret() : bool => true; }"));
-        var (badCode, badText) = LarvaCommand.Run("build", "--backend", "x64", "-o", Path.Combine(root, "bin", "bad.exe"), Path.Combine(root, "Lib.ant"), Path.Combine(root, "Main.ant"));
+        var (badCode, badText) = LarvaCommand.Run("build", "--backend", Platform.Backend, "-o", Path.Combine(root, "bin", "bad.exe"), Path.Combine(root, "Lib.ant"), Path.Combine(root, "Main.ant"));
         Check("a translator's `!` is an error of the build, at the function written (line 6, column 28)",
             badCode != 0 && badText.Contains("Main.ant(6,28): error: b.Secret() names Secret"), badText.Trim());
     }

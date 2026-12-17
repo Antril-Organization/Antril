@@ -4245,6 +4245,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         Check("RefCount: x64 and LLVM compile it", x64.Success && llvm.Success, $"{x64.Error} {llvm}");
         if (!x64.Success || !llvm.Success)
             return;
+        Platform.RequireInProcessNative();
         Larva.Native.NativeRuntime.Reset();
         using var image = x64.Program!.Load();
         using var program = llvm.Program!;
@@ -4370,6 +4371,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         // One interpreter runs every case: its step budget is for all of them together (the interpreter does about
         // 30 M steps a second, so this is a few minutes at most).
         var interpreter = new Interpreter(vm.Il!, options: new InterpreterOptions { StepLimit = 2_000_000_000 });
+        Platform.RequireInProcessNative();
         using var image = x64.Program!.Load();
         using var program = llvm.Program!;
         using var jit = program.Jit();
