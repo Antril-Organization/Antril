@@ -116,7 +116,9 @@ public sealed class NeverThrowsTests : CheckedTest
         }
         if (compiled.Diagnostics.FirstOrDefault(d => d.Message.Contains("internal error", StringComparison.Ordinal)) is { } said)
             return $"the compiler said an internal error: {said}";
-        if (compiled.Diagnostics.FirstOrDefault(d => d.Message.Contains("`?`", StringComparison.Ordinal) || d.Message.Contains('\u0001')) is { } unknown)
+        // A type is shown as `?` only by the binder (AN1…, AN2…): the parser's `?` is the token it found.
+        if (compiled.Diagnostics.FirstOrDefault(d => d.Message.Contains('\u0001')
+            || d.Code.StartsWith("AN0", StringComparison.Ordinal) is false && d.Message.Contains("`?`", StringComparison.Ordinal)) is { } unknown)
             return $"a message shows a type that could not be worked out: {unknown}";
         if (!compiled.Success)
             return null;
