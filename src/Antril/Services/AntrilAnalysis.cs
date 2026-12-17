@@ -662,6 +662,103 @@ namespace Antril.Services
             return null;
         }
 
+        /// <summary>The token at <paramref name="offset"/> (the one before it when the offset is right after one), or null.</summary>
+        private Syntax.Token? TokenAt(int offset)
+        {
+            Syntax.Token? found = null;
+            foreach (var token in Syntax.Lexer.Tokenize(new SourceText(Text, "word.ant"), new DiagnosticBag()))
+            {
+                if (token.Span.Start > offset || token.Kind == Syntax.TokenKind.EndOfFile)
+                    break;
+                if (offset <= token.Span.End && token.Span.Length > 0)
+                    found = token;
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// A literal, <c>this</c>, <c>base</c> or a lambda (at its <c>=&gt;</c>) and the type binding gave it; null for a
+        /// name, and where binding gave no type.
+        /// </summary>
+        public ValueInfo? ValueAt(int offset)
+        {
+            if (offset >= SourceEnd || TokenAt(offset) is not { } token)
+                return null;
+            string? kind = token.Kind switch
+            {
+                Syntax.TokenKind.Integer or Syntax.TokenKind.Float or Syntax.TokenKind.String or Syntax.TokenKind.Char
+                    or Syntax.TokenKind.True or Syntax.TokenKind.False => "literal",
+                Syntax.TokenKind.Identifier when token.Text is "this" or "base" => token.Text,
+                Syntax.TokenKind.Arrow => "lambda",
+                _ => null,
+            };
+            if (kind is null)
+                return null;
+            RecordedSpan? found = null;
+            foreach (var span in spans)
+            {
+                if (span.Kind != RecordedKind.Expression || span.Type is null)
+                    continue;
+                bool fits = kind == "lambda"
+                    ? span.Span.Start < token.Span.Start && token.Span.End <= span.Span.End && span.Type is H.FuncType
+                    : span.Span.Start == token.Span.Start && span.Span.End == token.Span.End;
+                if (fits && (found is null || span.Span.Length < found.Span.Length))
+                    found = span;
+            }
+            return found is { Type: { } type } && !BodyBinder.HasError(type) ? new ValueInfo(kind, Global(type)) : null;
+        }
+
+        /// <summary>The range the hover is about: the token at <paramref name="offset"/> (0-based lines and columns).</summary>
+        public (int Line, int Column, int EndLine, int EndColumn)? HoverRange(int offset)
+        {
+            if (offset >= SourceEnd || TokenAt(offset) is not { } token)
+                return null;
+            var (line, column) = source.LineColumn(token.Span.Start);
+            var (endLine, endColumn) = source.LineColumn(token.Span.End);
+            return (line - 1, column - 1, endLine - 1, endColumn - 1);
+        }
+
+        /// <summary>
+        /// The type parameter of that name of the declarations around <paramref name="offset"/> (the innermost), or the
+        /// one whose name is at the offset when <paramref name="name"/> is null.
+        /// </summary>
+        private GenericParamSyntax? GenericParameter(int offset, string? name)
+        {
+            GenericParamSyntax? found = null;
+            void Look(GenericParamSyntax[] generics)
+            {
+                foreach (var g in generics)
+                {
+                    if (name is null ? g.Span.Start <= offset && offset <= g.Span.Start + g.Name.Length : g.Name == name)
+                        found = g;
+                }
+            }
+            var members = unit.Members;
+            while (members.FirstOrDefault(m => m.Span.Start <= offset && offset <= m.Span.End) is { } member)
+            {
+                switch (member)
+                {
+                    case NamespaceDecl n:
+                        members = n.Members;
+                        continue;
+                    case TypeDecl t:
+                        Look(t.Generics);
+                        members = t.Members;
+                        continue;
+                    case FunctionDecl f:
+                        Look(f.Generics);
+                        break;
+                }
+                break;
+            }
+            return found;
+        }
+
+        /// <summary>" : snumber, copy": the constraints as written, after the name.</summary>
+        private string? Constraints(GenericParamSyntax? parameter) => parameter is { Constraints.Length: > 0 } p
+            ? " : " + string.Join(", ", p.Constraints.Select(c => source.Text.Substring(c.Span.Start, c.Span.Length)))
+            : null;
+
         public SymbolInfo? SymbolAt(int offset)
         {
             RecordedSpan? best = null;
@@ -677,6 +774,9 @@ namespace Antril.Services
             // A keyword that names a type (`i32`, `str`, `any`): the type it stands for (System.Int32…).
             if (KeywordTypeAt(offset) is { } keyword)
                 return new SymbolInfo(SymbolKind.Type, keyword.Name) { CatalogType = keyword };
+            // A type parameter where it is declared (`<T : snumber>`).
+            if (offset < SourceEnd && GenericParameter(offset, null) is { } declared)
+                return new SymbolInfo(SymbolKind.TypeParameter, declared.Name) { Constraints = Constraints(declared) };
             // A declaration's name: the type or member declared there.
             return Declaration(offset);
         }
@@ -707,7 +807,10 @@ namespace Antril.Services
                     };
                 // A type parameter (`T`): no type of the program (its span has no type token).
                 case RecordedKind.Type when span.Type is H.GenericParamType:
-                    return new SymbolInfo(SymbolKind.TypeParameter, source.Text.Substring(span.Span.Start, span.Span.Length)) { Type = Global(span.Type) };
+                {
+                    string name = source.Text.Substring(span.Span.Start, span.Span.Length);
+                    return new SymbolInfo(SymbolKind.TypeParameter, name) { Type = Global(span.Type), Constraints = Constraints(GenericParameter(span.Span.Start, name)) };
+                }
                 case RecordedKind.Type when Catalog.Resolve(span.Token, program) is { } type:
                     return new SymbolInfo(SymbolKind.Type, type.Name) { CatalogType = type };
                 case RecordedKind.Member when Catalog.Resolve(span.Member, span.MemberKind, program) is { } member:

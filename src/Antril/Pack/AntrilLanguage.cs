@@ -510,6 +510,9 @@ namespace Antril.Pack
                 (line, character) = code;
             }
             var answer = feature(analysis, analysisWorkspace[uri], Offset(analysis.Text, line, character));
+            // A hover's range is in the code; the editor shows the view (and the hover there without one).
+            if (answer is JsonObject { } hovered && hovered.ContainsKey("contents"))
+                hovered.Remove("range");
             return answer is null ? null : InEditor(answer, withViews.Views, withViews.View);
         }
 
@@ -743,7 +746,11 @@ namespace Antril.Pack
             if (ws.Service.Hover(analysis, offset) is not { } hover)
                 return null;
             string value = $"```antril\n{hover.Signature}\n```" + (hover.Doc is { } doc ? "\n\n" + doc : "");
-            return new JsonObject { ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = value } };
+            var answer = new JsonObject { ["contents"] = new JsonObject { ["kind"] = "markdown", ["value"] = value } };
+            // The word it is about, which the editor underlines.
+            if (analysis.HoverRange(offset) is var (line, column, endLine, endColumn))
+                answer["range"] = Range(line, column, endLine, endColumn);
+            return answer;
         }
 
         /// <summary>

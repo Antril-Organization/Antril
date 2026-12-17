@@ -569,6 +569,24 @@ public sealed class ServicesTests : CheckedTest
         Check("the extension's program has no problems", other.Problems.Count == 0, string.Join("; ", other.Problems.Select(p => $"{p.Line}:{p.Column} {p.Message}")));
         hover = service.Hover(other, more.IndexOf("return x", StringComparison.Ordinal) + 1);
         Check("hover on `return`", hover?.Signature == "return" && hover.Doc?.Contains("reference/statements", StringComparison.Ordinal) == true, $"{hover?.Signature} / {hover?.Doc}");
+        // Values that are not names: a literal, `this`, a lambda (at its `=>`), with their types; a type parameter with
+        // its constraints, where it is used and where it is declared; the word a hover is about.
+        string values = "import System;\n\npublic class Box { public: i32 n; new(i32 n) { this.n = n; } Twice() : i32 => this.n * 2; }\n"
+            + "Max<T : snumber>(T a, T b) : T => a > b ? a : b;\n"
+            + "F() : i32 { func<i32, i32> : i32 add = (x, y) => x + y; str s = \"hi\"; bool ok = true; return add(10, 2); }\n";
+        var valued = workspace.Analyze(new SourceText(values, "values.ant"));
+        Check("the values' program has no problems", valued.Problems.Count == 0, string.Join("; ", valued.Problems.Select(p => $"{p.Line}:{p.Column} {p.Message}")));
+        string? Said(string marker, int delta) => service.Hover(valued, values.IndexOf(marker, StringComparison.Ordinal) + delta)?.Signature;
+        Check("hover on `10`: a literal and its type", Said("add(10", 4) == "(literal) i32", Said("add(10", 4));
+        Check("hover on `\"hi\"`: a `str`", Said("\"hi\"", 1) == "(literal) str", Said("\"hi\"", 1));
+        Check("hover on `true`: a `bool`", Said("= true", 3) == "(literal) bool", Said("= true", 3));
+        Check("hover on `this`: the type it is", Said("this.n * 2", 1) == "(this) Box", Said("this.n * 2", 1));
+        Check("hover on a lambda's `=>`: its function type", Said("(x, y) =>", 8)?.StartsWith("(lambda) func<i32, i32>", StringComparison.Ordinal) == true, Said("(x, y) =>", 8));
+        Check("hover on `T` where it is used: its constraints", Said("(T a", 1) == "(type parameter) T : snumber", Said("(T a", 1));
+        Check("hover on `T` where it is declared: the same", Said("<T :", 1) == "(type parameter) T : snumber", Said("<T :", 1));
+        int ten = values.IndexOf("add(10", StringComparison.Ordinal) + 4;
+        Check("the hover's range: the word it is about", valued.HoverRange(ten + 1) == (4, 97, 4, 99) && values.Split('\n')[4].Substring(97, 2) == "10",
+            valued.HoverRange(ten + 1)?.ToString() + " " + values.Split('\n')[4].IndexOf("10", StringComparison.Ordinal));
         // Semantic tokens: every name with what it is (library types too).
         SemanticToken? TokenAt(string marker, int delta = 0)
         {
