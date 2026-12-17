@@ -27,6 +27,93 @@ namespace Antril.Services
 
         public override IReadOnlyList<string> Keywords => keywords;
 
+        /// <summary>What each keyword (and each word a place makes one) does, and the page of the reference that says more.</summary>
+        private static readonly Dictionary<string, (string Says, string Page)> keywordHelp = new(StringComparer.Ordinal)
+        {
+            ["import"] = ("Brings a namespace's names into this file (`import System;`), or one type of it (`import List from System.Collections;`), with an alias after `as`.", "source-files"),
+            ["into"] = ("Puts the declarations in its braces into a namespace (`into namespace App { … }`).", "source-files"),
+            ["namespace"] = ("A namespace: a group of types and functions under one name.", "source-files"),
+            ["public"] = ("Seen everywhere, other libraries included. Alone on a line (`public:`) it applies to the members after it.", "access"),
+            ["friendly"] = ("Seen by the type and its friends, declared with `[FriendOf(T)]` (friendship goes both ways).", "access"),
+            ["internal"] = ("Seen in the same program or library (the default of types and of a namespace's functions).", "access"),
+            ["inherited"] = ("Seen by the type and the types derived from it.", "access"),
+            ["private"] = ("Seen in the type itself and the types nested in it; in a namespace, the same file. Members are private unless they say otherwise.", "access"),
+            ["file"] = ("Seen in the same source file.", "access"),
+            ["class"] = ("A class: a reference type, with one base class and any number of interfaces. `base class` is one that is only derived from.", "declarations"),
+            ["interface"] = ("An interface: the methods and properties a type promises to have.", "declarations"),
+            ["enum"] = ("An enum: a type with a fixed set of named values.", "enums"),
+            ["bitflag"] = ("A bitflag enum: its values are bits that combine with `|`.", "enums"),
+            ["record"] = ("`record class`, `record value`: data compared by content, with fields fixed by the constructor and `with` copies.", "declarations"),
+            ["value"] = ("A value type: copied on assignment; implements interfaces, has no base.", "declarations"),
+            ["exception"] = ("`exception Name { … }` declares the class `NameException`, derived from `System.Exception`.", "declarations"),
+            ["attribute"] = ("`attribute Name { … }` declares the class `NameAttribute`, applied as `[Name]` above a declaration.", "attributes"),
+            ["static"] = ("Belongs to the type, not to each object: called on the type's name.", "members"),
+            ["virtual"] = ("A method a derived class may replace with `override`.", "members"),
+            ["override"] = ("Replaces a base class's `virtual` or `abstract` method.", "members"),
+            ["final"] = ("A `final class` cannot be derived from.", "declarations"),
+            ["readonly"] = ("Set only in a constructor (or where it is declared).", "members"),
+            ["const"] = ("A value known when compiling, written once.", "members"),
+            ["fixed"] = ("An inline array kept inside the object or value (`fixed u8[16] name;`), or the last field of a `final` class (`fixed T[] items;`).", "memory"),
+            ["new"] = ("Makes an object or a value (`new Point(1, 2)`); in a type, declares a constructor (`new(i32 x) { }`).", "members"),
+            ["delete"] = ("`delete obj;` runs an object's destructor and frees it, in projects built with `gc: manual`, inside `unsafe` code.", "memory"),
+            ["base"] = ("`base class` declares a class that is only derived from; `base.M()` calls the base class's version of a method; `: base(…)` its constructor.", "declarations"),
+            ["this"] = ("The object the method runs on.", "members"),
+            ["op"] = ("Declares an operator for a type (`op +(Point a, Point b) : Point`).", "operators"),
+            ["ext"] = ("An extension block: methods added to a type from outside it (`ext(i32 n) { … }`).", "functions"),
+            ["if"] = ("Runs its block when the condition is true; `else` runs otherwise.", "statements"),
+            ["else"] = ("What `if` runs when its condition is false.", "statements"),
+            ["loop"] = ("Antril's one loop: `loop (T x in items)`, `loop (condition)`, `loop (T i = a..b)`, `loop (T i = start; condition; step)`, `loop (T i = start)`.", "statements"),
+            ["do"] = ("`do body loop (condition);` runs the body once, then while the condition is true.", "statements"),
+            ["in"] = ("In a loop, what it goes through (`loop (T item in items)`).", "statements"),
+            ["switch"] = ("Chooses by value or by pattern: a statement with blocks, or an expression with `=>` arms.", "patterns"),
+            ["when"] = ("A condition on a switch arm or a `catch`.", "patterns"),
+            ["try"] = ("Runs a block whose exceptions the `catch` blocks after it handle.", "exceptions"),
+            ["catch"] = ("Handles the exceptions of its type thrown in the `try` block.", "exceptions"),
+            ["finally"] = ("Runs after the `try` block, whether it threw or not.", "exceptions"),
+            ["throw"] = ("Throws an exception: the nearest `catch` for its type handles it.", "exceptions"),
+            ["return"] = ("Leaves the function, giving its value if it has one.", "statements"),
+            ["break"] = ("Leaves the loop or the switch it is in.", "statements"),
+            ["continue"] = ("Goes on with the next turn of the loop.", "statements"),
+            ["yield"] = ("Gives the next item of an iterator and pauses it until it is asked for another.", "iterators-and-async"),
+            ["async"] = ("A function that gives a `Task` or a `Task<T>`; inside it, `await` waits for another task.", "iterators-and-async"),
+            ["await"] = ("Waits for a `Task` without blocking the thread, and gives its result.", "iterators-and-async"),
+            ["true"] = ("The `bool` value true.", "expressions"),
+            ["false"] = ("The `bool` value false.", "expressions"),
+            ["null"] = ("No object: the value of a nullable type (`T?`) that holds nothing.", "types"),
+            ["typeof"] = ("The `Type` of a type, to look at it at run time.", "reflection"),
+            ["sizeof"] = ("The size in bytes of a type.", "memory"),
+            ["is"] = ("Tests a value against a type or a pattern (`x is Point p`), giving a name to what matched.", "patterns"),
+            ["as"] = ("Converts to a class or interface, giving `null` when the value is not one.", "expressions"),
+            ["with"] = ("A copy of a record with some fields changed (`p with { X = 1 }`).", "expressions"),
+            ["var"] = ("In a pattern, matches anything and names it (`(var x, 0)`). Locals always write their type.", "patterns"),
+            ["unsafe"] = ("Code with pointers: what the compiler cannot check is the program's to get right.", "memory"),
+            ["extern"] = ("A function another library provides, called through the platform's calling convention.", "interop"),
+            ["void"] = ("No value: what a function without a result returns.", "types"),
+            ["bool"] = ("`true` or `false`.", "types"),
+            ["str"] = ("A string of UTF-8 text.", "types"),
+            ["char"] = ("One Unicode character.", "types"),
+            ["any"] = ("Any value: an object, or a value boxed into one.", "types"),
+            ["iptr"] = ("A signed integer the size of a pointer.", "types"),
+            ["uptr"] = ("An unsigned integer the size of a pointer.", "types"),
+        };
+
+        /// <summary>`i32 total` says nothing of what `total` is: "(local) i32 total", "(parameter) str name".</summary>
+        public override string Hovered(string kind, string written) => $"({kind}) {written}";
+
+        public override string? Keyword(string word)
+        {
+            const string Reference = "https://www.antril.org/docs/antril/reference/";
+            if (keywordHelp.TryGetValue(word, out var help))
+                return $"{help.Says}\n\n[Antril reference]({Reference}{help.Page})";
+            // The numbers: i8…i256, u8…u256, f16…f256.
+            if (word.Length >= 2 && word[0] is 'i' or 'u' or 'f' && int.TryParse(word.AsSpan(1), out int bits) && bits is 8 or 16 or 32 or 64 or 128 or 256 && !(word[0] == 'f' && bits == 8))
+            {
+                string kind = word[0] switch { 'i' => "A signed integer", 'u' => "An unsigned integer", _ => "A floating-point number" };
+                return $"{kind} of {bits} bits.\n\n[Antril reference]({Reference}types)";
+            }
+            return null;
+        }
+
         // ── Marks (what each name of a decompiled source is) ─
 
         /// <summary>

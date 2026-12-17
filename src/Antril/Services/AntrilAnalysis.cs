@@ -648,6 +648,20 @@ namespace Antril.Services
 
         // ── Symbols ────────────────────────────────────────
 
+        /// <summary>The word at <paramref name="offset"/> as the lexer reads it (a keyword or a name); null in a string, a number or a comment.</summary>
+        public string? WordAt(int offset)
+        {
+            foreach (var token in Syntax.Lexer.Tokenize(new SourceText(Text, "word.ant"), new DiagnosticBag()))
+            {
+                if (token.Span.Start > offset)
+                    break;
+                if (offset <= token.Span.End && token.Text.Length > 0 && (char.IsLetter(token.Text[0]) || token.Text[0] == '_')
+                    && token.Kind is not (Syntax.TokenKind.String or Syntax.TokenKind.Char))
+                    return token.Text;
+            }
+            return null;
+        }
+
         public SymbolInfo? SymbolAt(int offset)
         {
             RecordedSpan? best = null;
