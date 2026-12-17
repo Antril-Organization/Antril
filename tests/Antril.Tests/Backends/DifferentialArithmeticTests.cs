@@ -281,6 +281,7 @@ public sealed unsafe class DifferentialArithmeticTests : CheckedTest
         Check($"{label}: x64 compiles it", x64.Success, x64.Error);
         if (x64.Success)
         {
+            Platform.RequireInProcessNative();
             using var image = x64.Program!.Load();
             Compare(label, same, "x64", lines, Capture(() =>
             {

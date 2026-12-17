@@ -443,6 +443,7 @@ public sealed unsafe class AntrilTests : CheckedTest
         Check("x64 and LLVM compile it", x64.Success && llvm.Success, $"{x64.Error} {llvm}");
         if (!vm.Success || !x64.Success || !llvm.Success)
             return;
+        Platform.RequireInProcessNative();
         var interpreter = new Interpreter(vm.Il!);
         using var image = x64.Program!.Load();
         using var program = llvm.Program!;
@@ -891,7 +892,7 @@ public sealed unsafe class AntrilTests : CheckedTest
             ("a chain of 5000 comparisons and conditions", Program("return " + string.Join(" && ", Enumerable.Repeat("a < 1", 5_000)) + " ? 1 : 0;"), ""),
             ("a chain of 50000 comparisons and conditions", Program("return " + string.Join(" && ", Enumerable.Repeat("a < 1", 50_000)) + " ? 1 : 0;"), "AN2146"),
             ("1000 nested type arguments", Program("return a;", deepType + " x;\n"), "AN0040"),
-            ("500 nested lambdas", Program("var f = " + string.Concat(Enumerable.Repeat("x => ", 500)) + "0; return a;"), "AN0040"),
+            ("600 nested lambdas", Program("var f = " + string.Concat(Enumerable.Repeat("x => ", 600)) + "0; return a;"), "AN0040"),
             ("700 nested interpolated strings", Program("return " + string.Concat(Enumerable.Repeat("$\"{", 700)) + "a" + string.Concat(Enumerable.Repeat("}\"", 700)) + ".Length;"), "AN0040"),
             ("20000 nested interpolated strings", Program("return " + string.Concat(Enumerable.Repeat("$\"{", 20_000)) + "a" + string.Concat(Enumerable.Repeat("}\"", 20_000)) + ".Length;"), "AN0040"),
         ];

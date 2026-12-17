@@ -558,6 +558,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
             interpreter.Run(main);
         });
         Check($"{name} on LVM", onVm == expected, Difference(onVm, expected));
+        Platform.RequireInProcessNative();
         using (var image = x64.Program!.Load())
         {
             var onX64 = Capture(() =>
