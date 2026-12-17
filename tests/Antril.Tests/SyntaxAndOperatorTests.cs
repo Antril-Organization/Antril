@@ -271,6 +271,21 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
             string all = ProgramRun.Said(result);
             Check($"{code}: {what}", result.Diagnostics.Count == 1 && result.Diagnostics[0].Code == code && all.Contains(says, StringComparison.Ordinal), all);
         }
+        // The messages say what was expected where, and what to write.
+        foreach (var (source, code, says) in new[]
+        {
+            ("F() { i32 x = ; }", "AN0019", "expected an expression after `=`, found `;`"),
+            ("F() { str s = \"open; }", "AN0004", "this string has no closing `\"` before the end of the line"),
+            ("F() { i32 x = 12abc; }", "AN0003", "invalid number `12abc`: a number is digits and a suffix"),
+            ("public static 42", "AN0014", "expected a declaration after `public static`, found `42`"),
+            ("class C { public: i32 P { go; } }", "AN0015", "expected `get` or `set` in a property's braces (`{ get; set; }`), found `go`"),
+            ("class C { 42 }", "AN0012", "expected a declaration (a function, a field, a type, a namespace), found `42`"),
+        })
+        {
+            var result = ProgramRun.Compile(source);
+            string all = ProgramRun.Said(result);
+            Check($"{code}: {says}", result.Diagnostics.Any(d => d.Code == code && d.Message.Contains(says, StringComparison.Ordinal)), all);
+        }
         var missing = ProgramRun.Compile("F()\n{\n    i32 x = 1\n    i32 y = 2;\n}");
         Check("a `;` missing at a line's end: said after that line's last token", missing.Diagnostics.Count == 1
             && missing.Diagnostics[0].Source.LineColumn(missing.Diagnostics[0].Span.Start) == (4, 14)

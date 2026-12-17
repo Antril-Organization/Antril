@@ -160,7 +160,7 @@ namespace Antril.Syntax
             {
                 if (position >= text.Length || text[position] == '\n')
                 {
-                    diagnostics.Error("AN0004", "unterminated string", source, Span(start));
+                    diagnostics.Error("AN0004", "this string has no closing `\"` before the end of the line", source, Span(start));
                     Flush();
                     tokens.Add(new Token(TokenKind.InterpolationEnd, new TextSpan(position, 0), ""));
                     return;
@@ -453,7 +453,7 @@ namespace Antril.Syntax
             {
                 while (char.IsAsciiLetterOrDigit(Peek()) || Peek() == '_')
                     position++;
-                diagnostics.Error("AN0003", $"invalid number `{text[start..position]}`", source, Span(start));
+                diagnostics.Error("AN0003", $"invalid number `{text[start..position]}`: a number is digits and a suffix (`10i64`, `2.5f32`), and a name cannot start with a digit", source, Span(start));
                 return new Token(TokenKind.Integer, Span(start), text[start..position], BigInteger.Zero);
             }
             string literal = text[start..position];
@@ -516,7 +516,7 @@ namespace Antril.Syntax
             while (position < text.Length && text[position] != '"' && text[position] != '\n')
                 value.Append(Escaped());
             if (Peek() != '"')
-                diagnostics.Error("AN0004", "unterminated string", source, Span(start));
+                diagnostics.Error("AN0004", "this string has no closing `\"` before the end of the line", source, Span(start));
             else
                 position++;
             return new Token(TokenKind.String, Span(start), text[start..position], value.ToString());

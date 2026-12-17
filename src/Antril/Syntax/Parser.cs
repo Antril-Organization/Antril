@@ -58,6 +58,14 @@ namespace Antril.Syntax
         /// After a nesting error: reports it and skips to the end of the statement (its `;`, or a `}` or the end of the file,
         /// skipping nested braces as a unit) so parsing goes on with the next one.
         /// </summary>
+        /// <summary>
+        /// AN0019, with what the expression was to follow when it is on the same line. Its own method: the parser's
+        /// recursion goes through the one that calls it, whose frame stays small.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void NoExpression(Token token) =>
+            Error("AN0019", position > 0 && !OnLaterLine(Previous, token) ? $"expected an expression after `{Previous.Text}`, found {token}" : $"expected an expression, found {token}", token.Span);
+
         private void RecoverFromTooDeep(TooDeepException deep)
         {
             Error("AN0040", $"the code is nested too deeply (more than {MaxNesting} levels): split it", deep.Span);
@@ -453,7 +461,7 @@ namespace Antril.Syntax
                     moreMembers.Clear();
                     if (position == before)
                     {
-                        Error("AN0012", $"unexpected {Current}", Current.Span);
+                        Error("AN0012", $"expected a declaration (a function, a field, a type, a namespace), found {Current}", Current.Span);
                         Next();
                     }
                 }
@@ -607,7 +615,7 @@ namespace Antril.Syntax
             if (!StartsType(Current) && !At(TokenKind.OpenParen))
             {
                 if (attributes.Length > 0 || modifiers != Modifiers.None)
-                    Error("AN0014", $"expected a declaration, found {Current}", Current.Span);
+                    Error("AN0014", $"expected a declaration after `{source.Text[tokens[start].Span.Start..Previous.Span.End].Trim()}`, found {Current}", Current.Span);
                 return null;
             }
             var type = ParseType();
@@ -1115,7 +1123,7 @@ namespace Antril.Syntax
                 {
                     // Not a property after all (often a stray `}` before it ended the code around): reported once, the
                     // rest of its braces skipped.
-                    Error("AN0015", $"expected `get` or `set`, found {Current}", Current.Span);
+                    Error("AN0015", $"expected `get` or `set` in a property's braces (`{{ get; set; }}`), found {Current}", Current.Span);
                     int braces = 0;
                     while (!At(TokenKind.EndOfFile) && !(At(TokenKind.CloseBrace) && braces == 0))
                     {
@@ -2541,7 +2549,7 @@ namespace Antril.Syntax
                         Next();
                         return new NameExpr(token.Text, [], token.Span);
                     }
-                    Error("AN0019", $"expected an expression, found {token}", token.Span);
+                    NoExpression(token);
                     if (token.Kind is not (TokenKind.EndOfFile or TokenKind.Semicolon or TokenKind.CloseBrace or TokenKind.CloseParen or TokenKind.HoleEnd or TokenKind.InterpolationEnd))
                         Next();
                     return new NullLiteral(new TextSpan(token.Span.Start, 0));
