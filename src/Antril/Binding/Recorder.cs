@@ -25,10 +25,17 @@ namespace Antril.Binding
 
         /// <summary>Where a local or parameter is declared.</summary>
         public TextSpan Declared { get; init; }
+
+        /// <summary>A local declared <c>const</c>.</summary>
+        public bool Const { get; init; }
     }
 
     /// <summary>A local (or parameter) and where it can be used.</summary>
-    internal sealed record RecordedLocal(SourceText Source, string Name, H.HirType Type, TextSpan Declared, TextSpan Scope, bool Parameter);
+    internal sealed record RecordedLocal(SourceText Source, string Name, H.HirType Type, TextSpan Declared, TextSpan Scope, bool Parameter)
+    {
+        /// <summary>A local declared <c>const</c>.</summary>
+        public bool Const { get; init; }
+    }
 
     /// <summary>A method body bound: the method and the span of its body.</summary>
     internal sealed record RecordedBody(SourceText Source, MethodSymbol Method, TextSpan Span);

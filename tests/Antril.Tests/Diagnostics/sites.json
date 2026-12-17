@@ -1580,5 +1580,12 @@
   "what": "a local variable named `this`",
   "core": "full",
   "source": "F() { i32 this = 1; }"
+ },
+ {
+  "code": "AN1433",
+  "site": "Binder.cs:599",
+  "what": "a public class whose base class is not public",
+  "core": "full",
+  "source": "base class Animal { } public class Dog : Animal { }"
  }
 ]

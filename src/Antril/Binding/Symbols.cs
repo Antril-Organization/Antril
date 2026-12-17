@@ -183,6 +183,16 @@ namespace Antril.Binding
             return null;
         }
 
+        /// <summary>The names of the fields, properties and methods of this type and its bases (what "did you mean" offers).</summary>
+        public IEnumerable<string> MemberNames()
+        {
+            for (var t = this; t is not null; t = t.Base)
+            {
+                foreach (var name in t.Fields.Keys.Concat(t.Properties.Keys).Concat(t.Methods.Keys))
+                    yield return name;
+            }
+        }
+
         public PropertySymbol? FindProperty(string name)
         {
             for (var t = this; t is not null; t = t.Base)

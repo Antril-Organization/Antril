@@ -26,6 +26,13 @@ namespace Antril.Binding
         private readonly DeclarationScope scope;
         private readonly SourceText source;
         private List<H.HirLocal> locals = [];
+
+        /// <summary>
+        /// The locals whose type could not be worked out: kept as `i32` in the body, read as <see cref="ErrorType"/>, so
+        /// what is done with them is not said wrong again (`List<Nope> items` then `items.Add(1)` is one error, not a
+        /// second about an `Int32`).
+        /// </summary>
+        private HashSet<int> unknownLocals = [];
         private List<Dictionary<string, int>> scopes = [];
         private readonly Dictionary<string, int> parameters = new(StringComparer.Ordinal);
 
@@ -150,7 +157,20 @@ namespace Antril.Binding
             return param.Index < generics.Count ? generics[param.Index].ConvertsTo : [];
         }
 
-        private void Error(string code, string message, TextSpan span) => bag.Error(code, message, source, span);
+        /// <summary>
+        /// Reports an error. One that names a type that could not be worked out (<see cref="Unknown"/>) follows from an
+        /// error already said, and is not said again; when none was said here, it says so in words, never `?`.
+        /// </summary>
+        private void Error(string code, string message, TextSpan span)
+        {
+            if (message.Contains(Unknown, StringComparison.Ordinal))
+            {
+                if (bag.HasErrors)
+                    return;
+                message = message.Replace("`" + Unknown + "`", "a type that could not be worked out").Replace(Unknown, "unknown");
+            }
+            bag.Error(code, message, source, span);
+        }
 
         /// <summary>
         /// A member of a type from another GC domain (<see cref="TypeSymbol.Domain"/>): AN1079 unless it is a static
@@ -199,7 +219,25 @@ namespace Antril.Binding
 
         private static bool IsError(H.HirType type) => ReferenceEquals(type, ErrorType) || type is H.NamedType { Type.Value: int.MaxValue };
 
-        private string Show(H.HirType type) => IsError(type) ? "?" : binder.Shown(type, OwnGeneric);
+        /// <summary>What <see cref="Show"/> writes for a type that could not be worked out, which <see cref="Error"/> never lets through.</summary>
+        private const string Unknown = "\u0001unknown\u0001";
+
+        private string Show(H.HirType type) => HasError(type) ? Unknown : binder.Shown(type, OwnGeneric);
+
+        /// <summary>The type, or one in it (`List<…>`, `…[]`, `…?`), could not be worked out.</summary>
+        private static bool HasError(H.HirType type) => type switch
+        {
+            _ when IsError(type) => true,
+            H.NamedType n => n.Arguments.Any(HasError),
+            H.ArrayType a => HasError(a.Element),
+            H.InlineArrayType a => HasError(a.Element),
+            H.NullableType n => HasError(n.Inner),
+            H.ReferenceType r => HasError(r.Target),
+            H.PointerType p => HasError(p.Target),
+            H.FuncType f => f.Parameters.Any(HasError) || HasError(f.Result),
+            H.NativeFuncType f => f.Parameters.Any(HasError) || HasError(f.Result),
+            _ => false,
+        };
 
         /// <summary>The core library's `any` and `str` as the words a program writes, not their full names.</summary>
         internal static string Words(string printed)
@@ -300,13 +338,13 @@ namespace Antril.Binding
             if (asyncResult is { } gives)
             {
                 if (gives != H.HirType.Void && !Terminates(block))
-                    Error("AN2001", $"`{method.Function?.Name ?? method.Name}` does not return a value on every path", method.NameSpan);
+                    Error("AN2001", $"`{method.Function?.Name ?? method.Name}` does not return a value on every path: the end of its body is reached without a `return`", method.NameSpan);
                 var bound = new H.HirBody([.. locals], block);
                 binder.AddIterator(new IteratorRequest(method, bound, gives, Async: true));
                 return bound;
             }
             if (method.Result != H.HirType.Void && !Terminates(block))
-                Error("AN2001", $"`{method.Function?.Name ?? method.Name}` does not return a value on every path", method.NameSpan);
+                Error("AN2001", $"`{method.Function?.Name ?? method.Name}` does not return a value on every path: the end of its body is reached without a `return`", method.NameSpan);
             return new H.HirBody([.. locals], block);
         }
 
@@ -495,7 +533,7 @@ namespace Antril.Binding
             containers.RemoveAt(containers.Count - 1);
         }
 
-        private int Declare(string name, H.HirType type, TextSpan span)
+        private int Declare(string name, H.HirType type, TextSpan span, bool isConst = false)
         {
             foreach (var level in scopes)
             {
@@ -511,10 +549,12 @@ namespace Antril.Binding
                 Error("AN2153", "`this` is the object a method runs on: a variable is named otherwise", span);
             locals.Add(new H.HirLocal(name, IsError(type) ? H.HirType.I32 : type));
             int index = locals.Count - 1;
+            if (IsError(type))
+                unknownLocals.Add(index);
             scopes[^1][name] = index;
             if (recorder is not null && !name.StartsWith('$'))
             {
-                recorder.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false));
+                recorder.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false) { Const = isConst });
                 localSpans[index] = span;
             }
             return index;
@@ -733,12 +773,12 @@ namespace Antril.Binding
                     if (r.Value is null)
                     {
                         if (returnType != H.HirType.Void)
-                            Error("AN2008", $"this function returns a `{Show(returnType)}`", r.Span);
+                            Error("AN2008", $"`return` needs a value here: this function returns a `{Show(returnType)}`", r.Span);
                         return new H.ReturnStmt(null);
                     }
                     if (returnType == H.HirType.Void)
                     {
-                        Error("AN2009", "this function returns nothing", r.Value.Span);
+                        Error("AN2009", "this function returns nothing: drop the value, or declare what it returns (`F() : T`)", r.Value.Span);
                         return new H.ReturnStmt(null);
                     }
                     return new H.ReturnStmt(Convert(Expression(r.Value, returnType), returnType, r.Value.Span));
@@ -755,7 +795,7 @@ namespace Antril.Binding
                 {
                     var value = Expression(d.Value, null);
                     if (!IsError(value.Type) && !binder.IsClass(value.Type))
-                        Error("AN2012", "`delete` frees an object", d.Value.Span);
+                        Error("AN2012", $"`delete` frees an object, not a `{Show(value.Type)}`", d.Value.Span);
                     return new H.DeleteStmt(value);
                 }
                 case UnsafeStmt u:
@@ -932,7 +972,7 @@ namespace Antril.Binding
             H.Expr value = constant is not null ? new H.LiteralExpr(constant, type)
                 : bag.Count > before ? new H.DefaultExpr(ErrorType) // the constant evaluation said what is wrong (an overflow)
                 : Convert(Expression(initializer, type), type, initializer.Span);
-            int index = Declare(local.Name, type, local.NameSpan);
+            int index = Declare(local.Name, type, local.NameSpan, isConst: true);
             localConstants[index] = (constant, type);
             return new H.LocalStmt(index, value);
         }
@@ -1045,7 +1085,7 @@ namespace Antril.Binding
             switch (bound)
             {
                 case H.LocalExpr l when localSpans.TryGetValue(l.Local, out var declared):
-                    recorder.Add(new RecordedSpan(source, span, RecordedKind.Local) { Type = l.Type, Name = locals[l.Local].Name, Declared = declared });
+                    recorder.Add(new RecordedSpan(source, span, RecordedKind.Local) { Type = l.Type, Name = locals[l.Local].Name, Declared = declared, Const = localConstants.ContainsKey(l.Local) });
                     break;
                 case H.ParamExpr p:
                     recorder.Add(new RecordedSpan(source, span, RecordedKind.Parameter) { Type = p.Type, Name = method.ParameterNames[p.Parameter], Declared = method.NameSpan });
@@ -1246,7 +1286,7 @@ namespace Antril.Binding
                     {
                         lengths[d] = Expression(n.Lengths[d], H.HirType.I32);
                         if (!IsError(lengths[d].Type) && !IsInteger(lengths[d].Type))
-                            Error("AN2023", "an array length is an integer", n.Lengths[d].Span);
+                            Error("AN2023", $"an array length is an integer, not a `{Show(lengths[d].Type)}`", n.Lengths[d].Span);
                         else if (!IsError(lengths[d].Type))
                             lengths[d] = Convert(lengths[d], H.HirType.I32, n.Lengths[d].Span);
                     }
@@ -1379,7 +1419,7 @@ namespace Antril.Binding
                 // A `&mut T` local (`&mut Counter r = &mut x;`) reads and writes what it refers to, as such a parameter does.
                 return locals[local].Type is H.ReferenceType held
                     ? new H.DerefExpr(new H.LocalExpr(local, held), held.Target)
-                    : new H.LocalExpr(local, locals[local].Type);
+                    : new H.LocalExpr(local, unknownLocals.Contains(local) ? ErrorType : locals[local].Type);
             if (parameters.TryGetValue(name.Name, out int parameter))
                 // A `&mut T` parameter (a Deconstruct's) reads and writes what it refers to.
                 return method.Parameters[parameter] is H.ReferenceType reference
@@ -1406,7 +1446,7 @@ namespace Antril.Binding
                 return Failed("AN2031", $"`{name.Name}` is a function: call it with `{name.Name}(…)`", name.Span);
             if (binder.FindType(new QualifiedName([name.Name], name.Span), scope) is not null)
                 return Failed("AN2032", $"`{name.Name}` is a type, not a value", name.Span);
-            return Failed("AN2033", $"unknown name `{name.Name}`", name.Span);
+            return Failed("AN2033", $"unknown name `{name.Name}`" + Suggestions.DidYouMean(name.Name, NamesInScope()), name.Span);
         }
 
         private H.Expr FieldAccess(H.Expr? instance, FieldSymbol field, TextSpan span, H.HirType[]? arguments = null)
@@ -1442,6 +1482,15 @@ namespace Antril.Binding
             }
             return modules.Length == enclosingModules ? PickedField(name) : null;
         }
+
+        /// <summary>
+        /// Every name an expression can use here without a dot: locals, parameters, the type's members, the namespaces'
+        /// fields and functions, and the types (what "did you mean" offers for an unknown name).
+        /// </summary>
+        private IEnumerable<string> NamesInScope() =>
+            scopes.SelectMany(level => level.Keys).Concat(parameters.Keys).Concat(owner.MemberNames())
+                .Concat(modules.SelectMany(m => m.Fields.Keys.Concat(m.Methods.Keys))).Concat(scope.Picked.Keys)
+                .Concat(binder.VisibleTypeNames(scope));
 
         private static readonly List<MethodSymbol> NoFunctions = [];
 
@@ -1643,7 +1692,7 @@ namespace Antril.Binding
                     return PropertyRead(target, member.Name, member.NameSpan);
                 if (symbol.FindMethods(member.Name).Count > 0)
                     return Failed("AN2031", $"`{member.Name}` is a method: call it with `{member.Name}(…)`", member.NameSpan);
-                return Failed("AN2039", $"`{symbol.Name}` has no member `{member.Name}`", member.NameSpan);
+                return Failed("AN2039", $"`{symbol.Name}` has no member `{member.Name}`" + Suggestions.DidYouMean(member.Name, symbol.MemberNames()), member.NameSpan);
             }
             return Failed("AN2039", $"a `{Show(target.Type)}` has no member `{member.Name}`", member.NameSpan);
         }
@@ -1759,7 +1808,7 @@ namespace Antril.Binding
                 if (IsError(offset.Type))
                     return offset;
                 if (!IsInteger(offset.Type))
-                    return Failed("AN2044", "an index is an integer", index.Indices[0].Span);
+                    return Failed("AN2044", $"an index is an integer, not a `{Show(offset.Type)}`", index.Indices[0].Span);
                 var at = new H.BinaryExpr(H.BinaryOp.Add, target, Convert(offset, H.HirType.I64, index.Indices[0].Span, explicitly: true), pointer);
                 return new H.DerefExpr(at, pointer.Target);
             }
@@ -1769,7 +1818,7 @@ namespace Antril.Binding
                     return Failed("AN2043", "an inline array takes one index", index.Span);
                 var at = Expression(index.Indices[0], H.HirType.I32);
                 if (!IsError(at.Type) && !IsInteger(at.Type))
-                    return Failed("AN2044", "an index is an integer", index.Indices[0].Span);
+                    return Failed("AN2044", $"an index is an integer, not a `{Show(at.Type)}`", index.Indices[0].Span);
                 return new H.ElementExpr(target, [at], inline.Element);
             }
             if (target.Type is not H.ArrayType array)
@@ -1786,7 +1835,7 @@ namespace Antril.Binding
             {
                 var at = Expression(index.Indices[d], H.HirType.I32);
                 if (!IsError(at.Type) && !(at.Type is H.PrimitiveType { Kind: var k } && k.IsInteger()))
-                    return Failed("AN2044", "an index is an integer", index.Indices[d].Span);
+                    return Failed("AN2044", $"an index is an integer, not a `{Show(at.Type)}`", index.Indices[d].Span);
                 indices[d] = array.Rank > 1 && !IsError(at.Type) ? Convert(at, H.HirType.I32, index.Indices[d].Span) : at;
             }
             return new H.ElementExpr(target, indices, array.Element);
@@ -2002,7 +2051,7 @@ namespace Antril.Binding
                     var candidates = owner.FindMethods(name.Name);
                     var functions = ModuleFunctions(name.Name);
                     if (candidates.Count == 0 && functions.Count == 0)
-                        return Failed("AN2045", $"unknown function `{name.Name}`", name.Span);
+                        return Failed("AN2045", $"unknown function `{name.Name}`" + Suggestions.DidYouMean(name.Name, owner.MemberNames().Concat(modules.SelectMany(m => m.Methods.Keys)).Concat(scope.Picked.Keys)), name.Span);
                     var all = functions.Count == 0 ? candidates : candidates.Count == 0 ? functions : candidates.Concat(functions.Where(f => !candidates.Contains(f))).ToList();
                     if (ResolveCall(all, call.Arguments, call.Span, $"`{name.Name}`", m => binder.AncestorArguments(owner.Type, m.Owner), TypeArguments(name.TypeArguments)) is not { } chosen)
                         return new H.DefaultExpr(ErrorType);
@@ -2106,7 +2155,7 @@ namespace Antril.Binding
                 if (unsafeDepth == 0)
                     return Failed("AN2120", "calling a `func*` runs code at an address: only in unsafe code", targetSpan);
                 if (native.Parameters.Length != arguments.Length)
-                    return Failed("AN2056", $"the function takes {native.Parameters.Length} argument(s), not {arguments.Length}", span);
+                    return Failed("AN2056", $"the function takes {Wording.Count(native.Parameters.Length, "argument")}, not {arguments.Length}", span);
                 var passed = new H.Expr[arguments.Length];
                 for (int a = 0; a < arguments.Length; a++)
                     passed[a] = Convert(Expression(arguments[a], native.Parameters[a]), native.Parameters[a], arguments[a].Span);
@@ -2115,7 +2164,7 @@ namespace Antril.Binding
             if (function.Type is not H.FuncType func)
                 return Failed("AN2055", $"a `{Show(function.Type)}` is not a function: it cannot be called", targetSpan);
             if (func.Parameters.Length != arguments.Length)
-                return Failed("AN2056", $"the function takes {func.Parameters.Length} argument(s), not {arguments.Length}", span);
+                return Failed("AN2056", $"the function takes {Wording.Count(func.Parameters.Length, "argument")}, not {arguments.Length}", span);
             var bound = new H.Expr[arguments.Length];
             for (int a = 0; a < arguments.Length; a++)
                 bound[a] = Convert(Expression(arguments[a], func.Parameters[a]), func.Parameters[a], arguments[a].Span);
@@ -2130,7 +2179,7 @@ namespace Antril.Binding
         private H.Expr Lambda(LambdaExpr lambda, H.FuncType? expected, bool? resultUnknown)
         {
             if (expected is not null && expected.Parameters.Length != lambda.Parameters.Length)
-                return Failed("AN2099", $"the lambda takes {lambda.Parameters.Length} parameter(s); a `{Show(expected)}` takes {expected.Parameters.Length}", lambda.Span);
+                return Failed("AN2099", $"the lambda takes {Wording.Count(lambda.Parameters.Length, "parameter")}; a `{Show(expected)}` takes {expected.Parameters.Length}", lambda.Span);
             Push(lambda.Span);
             var types = new H.HirType[lambda.Parameters.Length];
             var locals = new int[lambda.Parameters.Length];
@@ -2174,7 +2223,7 @@ namespace Antril.Binding
                     var block = Block(lambda.Block!);
                     result = returnType ?? inferredResult ?? H.HirType.Void;
                     if (result != H.HirType.Void && !IsError(result) && !Terminates(block))
-                        Error("AN2001", "the lambda does not return a value on every path", lambda.Span);
+                        Error("AN2001", "the lambda does not return a value on every path: the end of its body is reached without a `return`", lambda.Span);
                     body = block;
                 }
             }
@@ -2281,7 +2330,7 @@ namespace Antril.Binding
             // `str.Join(…)` and `String.Join(…)`: text in UTF-8 (String<u8>) unless the arguments are written.
             if (written.Length == 0 && type == binder.StringSymbol && binder.StringType is H.NamedType text)
                 return text.Arguments;
-            Error("AN2091", $"`{type.Name}` takes {type.GenericCount} type argument(s): `{type.Name}<…>.Member`", target.Span);
+            Error("AN2091", $"`{type.Name}` takes {Wording.Count(type.GenericCount, "type argument")}: `{type.Name}<…>.Member`", target.Span);
             return null;
         }
 
@@ -2307,7 +2356,7 @@ namespace Antril.Binding
                 if (IsError(dimension.Type))
                     return dimension;
                 if (!IsInteger(dimension.Type))
-                    return Failed("AN2044", "a dimension is an integer", arguments[0].Span);
+                    return Failed("AN2044", $"a dimension is an integer, not a `{Show(dimension.Type)}`", arguments[0].Span);
                 return new H.ArrayLengthExpr(receiver, H.HirType.I32) { Dimension = Convert(dimension, H.HirType.I32, arguments[0].Span) };
             }
             if (receiver.Type is H.GenericParamType param)
@@ -2390,7 +2439,7 @@ namespace Antril.Binding
                     return Invoke(property, arguments, span, nameSpan);
                 if (symbol.IsEnum && name == "ToString" && arguments.Length == 0 && EnumText(receiver, symbol) is { } text)
                     return text;
-                return Failed("AN2053", $"`{symbol.Name}` has no method `{name}`", nameSpan);
+                return Failed("AN2053", $"`{symbol.Name}` has no method `{name}`" + Suggestions.DidYouMean(name, symbol.MemberNames()), nameSpan);
             }
             // The type's own methods come first; when none of them takes the call and an extension has a method of the
             // name that does, the extension's is called (`type.GetMethod("F", typeof(str))` with an extension's variadic one).
@@ -2487,6 +2536,7 @@ namespace Antril.Binding
             probe.bag = new DiagnosticBag();
             probe.recorder = null;
             probe.locals = [.. locals];
+            probe.unknownLocals = [.. unknownLocals];
             probe.scopes = [.. scopes.Select(level => new Dictionary<string, int>(level, level.Comparer))];
             probe.containers = [.. containers];
             probe.breakables = [.. breakables];
@@ -2591,8 +2641,8 @@ namespace Antril.Binding
                 Error("AN2056", candidates.Count == 0
                     ? $"no {what} to call"
                     : explicitArguments is not null && candidates.All(c => c.GenericCount != explicitArguments.Length)
-                        ? $"{what} takes {string.Join(" or ", candidates.Select(c => c.GenericCount).Distinct().Order())} type argument(s), not {explicitArguments.Length}"
-                        : $"{what} takes {string.Join(" or ", candidates.Select(c => c.Parameters.Length).Distinct().Order())} argument(s), not {arguments.Length}", span);
+                        ? $"{what} takes {Wording.Counts(candidates.Select(c => c.GenericCount), "type argument")}, not {explicitArguments.Length}"
+                        : $"{what} takes {Wording.Counts(candidates.Select(c => c.Parameters.Length), "argument")}, not {arguments.Length}", span);
                 foreach (var argument in arguments)
                     Expression(argument, null);
                 return null;
@@ -2780,9 +2830,9 @@ namespace Antril.Binding
                         [.. declared[0], .. methodArguments[0]], only.Result.Substitute(declared[0], methodArguments[0]));
                 }
                 if (applicable.Count == 1)
-                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
+                    Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
-                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "[]" : Show(b.Type)))})", span);
+                    Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))})" + Candidates(), span);
                 return null;
             }
             if (tie)
@@ -2797,6 +2847,26 @@ namespace Antril.Binding
             for (int a = 0; a < bound.Length; a++)
                 converted[a] = Convert(bound[a], parameterTypes[best][a], arguments[a].Span);
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
+
+            // The overloads that take that many arguments, each with the first argument it does not take (at most five).
+            string Candidates()
+            {
+                var lines = new List<string>();
+                for (int c = 0; c < applicable.Count && lines.Count < 5; c++)
+                {
+                    var candidate = applicable[c];
+                    string head = $"`{candidate.Name}({string.Join(", ", parameterTypes[c].Select((t, i) => $"{Show(t)} {(i < candidate.ParameterNames.Length ? candidate.ParameterNames[i] : "")}".TrimEnd()))})`";
+                    string why = methodArguments[c] is null ? "its type arguments cannot be inferred" : "";
+                    for (int a = 0; a < bound.Length && why.Length == 0; a++)
+                    {
+                        var value = bound[a] ?? emptyTrials?[c][a];
+                        if (value is null || Cost(value, parameterTypes[c][a]) is null)
+                            why = value is null ? $"argument {a + 1} is an empty array, not a `{Show(parameterTypes[c][a])}`" : $"argument {a + 1} is a `{Show(value.Type)}`, not a `{Show(parameterTypes[c][a])}`";
+                    }
+                    lines.Add(why.Length == 0 ? head : $"{head}: {why}");
+                }
+                return $": {string.Join("; ", lines)}{(applicable.Count > lines.Count ? $"; and {applicable.Count - lines.Count} more" : "")}";
+            }
 
             void BindEmpties(int candidate)
             {
@@ -5068,7 +5138,7 @@ namespace Antril.Binding
                 itemTypes = [.. InstanceFields(symbol, subject).Select(f => f.Type)];
                 if (itemTypes.Length != positional.Items.Length)
                 {
-                    Error("AN2135", $"`{Show(subject)}` has {itemTypes.Length} position(s), not {positional.Items.Length}", positional.Span);
+                    Error("AN2135", $"`{Show(subject)}` has {Wording.Count(itemTypes.Length, "position")}, not {positional.Items.Length}", positional.Span);
                     itemTypes = [.. positional.Items.Select(_ => ErrorType)];
                 }
             }

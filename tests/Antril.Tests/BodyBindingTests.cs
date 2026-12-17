@@ -103,7 +103,7 @@ public sealed class BodyBindingTests : CheckedTest
             ("public interface I { M(i32 x) : i32; } F<T : I>(T t) : i32 => t.M(\"s\");", "AN2084", "is not a `i32`", "a constraint's method with a wrong argument"),
             ("public class C { public: M(i32 x) : i32 => x; } F(C c) : i32 => c.M(\"s\");", "AN2084", "is not a `i32`", "a class's method with a wrong argument"),
             ("public interface I<T> { static Make(i32 x) : T; } F<T : I<T>>() : T => T.Make(\"s\");", "AN2084", "is not a `i32`", "a static method of a constraint with a wrong argument"),
-            ("G<T>(T x) : T => x; F() : i32 => G<i32, i32>(1);", "AN2056", "`G` takes 1 type argument(s), not 2", "too many type arguments"),
+            ("G<T>(T x) : T => x; F() : i32 => G<i32, i32>(1);", "AN2056", "`G` takes 1 type argument, not 2", "too many type arguments"),
             ("F() { any x = new Nope(1, 2); }", "AN1014", "`Nope`", "`new` of an unknown type with arguments"),
             ("F<T : new(i32)>() : T => new T(nope);", "AN2033", "`nope`", "`new T(…)` with an unknown argument"),
             ("F<T : new(i32)>() : T => new T(\"s\");", "AN2125", "`T : new(", "`new T(…)` with an argument no constraint takes"),
@@ -137,6 +137,80 @@ public sealed class BodyBindingTests : CheckedTest
             else
                 Check($"{code}: {what}", result.Diagnostics.Count == 1 && result.Diagnostics[0].Code == code && all.Contains(says, StringComparison.Ordinal), all);
         }
+    }
+
+    /// <summary>
+    /// A name, a type or a member that is not found, and one that is a slip of the keyboard away: the error offers it
+    /// ("did you mean"); a name nothing is close to gets no guess.
+    /// </summary>
+    [Fact]
+    public void An_unknown_name_offers_the_one_it_probably_means()
+    {
+        (string Source, string Code, string Says, string What)[] cases =
+        [
+            ("F() : i32 { i32 total = 1; return totl; }", "AN2033", "unknown name `totl`: did you mean `total`?", "a local, a letter short"),
+            ("F(i32 count) : i32 => cuont;", "AN2033", "did you mean `count`?", "a parameter, two letters swapped"),
+            ("i32 total = 0; F() : i32 => Total;", "AN2033", "did you mean `total`?", "a namespace's field, in another case"),
+            ("i32 total = 0; F() : i32 { return totla; }", "AN2033", "did you mean `total`?", "a namespace's field"),
+            ("F() { Consle.WriteLine(1); }", "AN2033", "did you mean `Console`?", "a type of an imported namespace, used as a name"),
+            ("F() { Lsit<i32> items = new List<i32>(); }", "AN1014", "unknown type `Lsit`: did you mean `List`?", "a type"),
+            ("public class Box { public: i32 Count; } F(Box b) : i32 => b.Cuont;", "AN2039", "`Box` has no member `Cuont`: did you mean `Count`?", "a field"),
+            ("public class Box { public: Grow() { } } F(Box b) { b.Grwo(); }", "AN2053", "`Box` has no method `Grwo`: did you mean `Grow`?", "a method"),
+            ("Twice(i32 x) : i32 => x * 2; F() : i32 => Twcie(2);", "AN2045", "unknown function `Twcie`: did you mean `Twice`?", "a namespace's function"),
+            ("F() : i32 { i32 total = 1; return zebra; }", "AN2033", "unknown name `zebra`", "nothing close: no guess"),
+            ("F() : i32 { int x = 1; return x; }", "AN1014", "unknown type `int`: Antril writes `i32`", "another language's `int`"),
+            ("F() : string => \"x\";", "AN1014", "unknown type `string`: Antril writes `str`", "another language's `string`"),
+            ("Pick(i32 a, i32[] b) { } Pick(bool a, bool[] b) { } F() { Pick(\"x\", []); }", "AN2057", "no `Pick` takes (str, an empty array)", "an empty array is said as that, not `[]`"),
+            ("G(i32 a, i32 b) { } F() { G(1); }", "AN2056", "`G` takes 2 arguments, not 1", "a real plural"),
+            ("Pick(i32 a, str b) { } Pick(bool a, bool b) { } F() { Pick(\"x\", 1); }", "AN2057",
+                "no `Pick` takes (str, i32): `Pick(i32 a, str b)`: argument 1 is a `str`, not a `i32`; `Pick(bool a, bool b)`: argument 1 is a `str`, not a `bool`", "overloads, each with the argument it does not take"),
+            ("F() : i32 { return; }", "AN2008", "`return` needs a value here: this function returns a `i32`", "a bare return in a function with a result"),
+            ("F() { return 1; }", "AN2009", "this function returns nothing: drop the value, or declare what it returns (`F() : T`)", "a value returned by a function without a result"),
+            ("F() { i32 x = 1; delete x; }", "AN2012", "`delete` frees an object, not a `i32`", "delete of a number"),
+            ("F(i32[] a) : i32 => a[\"x\"];", "AN2044", "an index is an integer, not a `str`", "an index that is a string"),
+            ("F(bool b) : i32 { if (b) { return 1; } }", "AN2001", "the end of its body is reached without a `return`", "a path without return"),
+        ];
+        foreach (var (source, code, says, what) in cases)
+        {
+            var result = ProgramRun.Compile("import System.Collections;\n" + source);
+            string all = ProgramRun.Said(result);
+            bool guessed = all.Contains("did you mean", StringComparison.Ordinal);
+            Check($"{code}: {what}", result.Diagnostics.Any(d => d.Code == code) && all.Contains(says, StringComparison.Ordinal)
+                && (says.Contains("did you mean", StringComparison.Ordinal) || !guessed), all);
+        }
+        // A type that could not be worked out is never shown (`?`), nor taken for `i32`: what follows from it is not said again.
+        foreach (var (source, what) in new[]
+        {
+            ("F() { List<Nope> items = new List<Nope>(); items.Add(1); }", "a list of an unknown type, then a call on it"),
+            ("F() { Nope[] items = new Nope[2]; i32 n = items[0]; }", "an array of an unknown type, then an element of it"),
+            ("F(Nope n) : i32 => n + 1;", "a parameter of an unknown type, in an operation"),
+        })
+        {
+            var result = ProgramRun.Compile("import System.Collections;\n" + source);
+            string all = ProgramRun.Said(result);
+            Check($"only the unknown type is said: {what}", result.Diagnostics.All(d => d.Code == "AN1014") && !all.Contains("`?`", StringComparison.Ordinal)
+                && !all.Contains('\u0001') && !all.Contains("could not be worked out", StringComparison.Ordinal), all);
+        }
+    }
+
+    /// <summary>
+    /// A syntax error in one file does not hide the other files' mistakes: they are checked in the same build (only the
+    /// broken file's syntax errors are said about it, not what the parser had to guess).
+    /// </summary>
+    [Fact]
+    public void A_file_without_syntax_errors_is_checked_beside_one_with_them()
+    {
+        var result = Antril.Binding.AntrilCompiler.Compile(
+        [
+            new Antril.Syntax.SourceText("into namespace App\n{\n    Broken() : i32 { return 1 }\n    Lost() : i32 => nothing;\n}\n", "broken.ant"),
+            new Antril.Syntax.SourceText("into namespace App\n{\n    Main() : i32\n    {\n        str text = 5;\n        return Broken();\n    }\n}\n", "fine.ant"),
+        ], "TwoFiles");
+        string all = string.Join("\n", result.Diagnostics);
+        Check("the syntax error of the broken file is reported", result.Diagnostics.Any(d => d.Source.Path == "broken.ant" && d.IsError), all);
+        Check("the other file's type error is reported in the same build", result.Diagnostics.Any(d => d.Source.Path == "fine.ant" && d.IsError), all);
+        Check("the broken file has only its syntax errors (no `unknown name` of what the parser guessed)",
+            result.Diagnostics.Where(d => d.Source.Path == "broken.ant").All(d => d.Code.StartsWith("AN0", StringComparison.Ordinal)), all);
+        Check("nothing is built", result.Assembly is null && !result.Success, all);
     }
 
     /// <summary>A generic type named alone in a pattern (`x is List`): one error asking for its arguments, not a failed build.</summary>

@@ -593,6 +593,10 @@ namespace Antril.Binding
                     Error("AN1010", $"`{type.Name}` inherits from itself", type.Scope.Source, syntax.Span);
                     continue;
                 }
+                // A public class is seen from other assemblies with its base: a base they cannot see is said here, not by
+                // the linker ("exports a type that exposes an internal one").
+                if (type.Definition.Access == H.Access.Public && found.Definition.Access != H.Access.Public)
+                    Error("AN1433", $"`{type.Name}` is public but its base class `{found.Name}` is not: make `{found.Name}` public too, or `{type.Name}` not", type.Scope.Source, syntax.Span);
                 type.Base = found;
                 type.BaseType = (H.NamedType)resolved;
                 type.Definition.Base = resolved;
@@ -1188,6 +1192,22 @@ namespace Antril.Binding
         /// the namespaces the file imports. A name two imported namespaces both have is ambiguous: reported in
         /// <paramref name="bag"/> when one is given (and the name finds nothing), the first import's otherwise.
         /// </summary>
+        /// <summary>
+        /// The names of the types a file can write without a namespace: those of its namespace and the ones around it, of
+        /// the namespaces it imports, and the ones it imports by name (what "did you mean" offers).
+        /// </summary>
+        internal IEnumerable<string> VisibleTypeNames(DeclarationScope scope)
+        {
+            var namespaces = new HashSet<string>(scope.Enclosing().Concat(scope.Imports), StringComparer.Ordinal);
+            foreach (var type in Types.Values)
+            {
+                if (namespaces.Contains(type.Namespace) && !type.Name.Contains('.') && !type.Name.Contains('$'))
+                    yield return type.Name;
+            }
+            foreach (var picked in scope.Picked.Keys)
+                yield return picked;
+        }
+
         internal TypeSymbol? FindType(QualifiedName name, DeclarationScope scope, int? arity = null, DiagnosticBag? bag = null)
         {
             if (name.Parts is ["str"])
@@ -1267,7 +1287,8 @@ namespace Antril.Binding
                     else if (FindType(named.Name, scope, named.Arguments.Length, bag) is not { } found)
                     {
                         if (bag.Count == 0 || bag[^1].Code != "AN1107")
-                            bag.Error("AN1014", $"unknown type `{named.Name}`", scope.Source, named.Span);
+                            bag.Error("AN1014", $"unknown type `{named.Name}`"
+                                + (named.Name.Parts is [var alone] ? Suggestions.OtherLanguage(alone) ?? Suggestions.DidYouMean(alone, VisibleTypeNames(scope)) : ""), scope.Source, named.Span);
                         return null;
                     }
                     else
@@ -1303,7 +1324,7 @@ namespace Antril.Binding
                     {
                         bag.Error("AN1012", type.GenericCount == 0
                             ? $"`{type.Name}` takes no type arguments"
-                            : $"`{type.Name}` takes {type.GenericCount} type argument(s), not {arguments.Length}", scope.Source, named.Span);
+                            : $"`{type.Name}` takes {Wording.Count(type.GenericCount, "type argument")}, not {arguments.Length}", scope.Source, named.Span);
                         return null;
                     }
                     return new H.NamedType(type.Token, arguments);
@@ -1382,7 +1403,7 @@ namespace Antril.Binding
                             scope.Source, syntax.Span);
                     return ResolveType(reference.Target, scope, bag, record) is { } referenced ? new H.ReferenceType(referenced, reference.Mutable) : null;
             }
-            bag.Error("AN1017", "unsupported type", scope.Source, syntax.Span);
+            bag.Error("AN1017", $"`{scope.Source[syntax.Span]}` cannot be written as a type here", scope.Source, syntax.Span);
             return null;
         }
 
@@ -3874,7 +3895,10 @@ namespace Antril.Binding
                 diagnostics.AddRange(bag);
             timings["parse"] = watch.ElapsedMilliseconds;
             if (diagnostics.HasErrors)
+            {
+                CheckTheRest(units, table, references, diagnostics, assemblyName, parallel, options, views, timings);
                 return new AntrilResult { Assembly = null, Diagnostics = diagnostics, Units = units, Timings = timings };
+            }
             // Views: their code joins their classes (each class's members and the view's in one declaration).
             if (views is not null)
             {
@@ -3900,5 +3924,32 @@ namespace Antril.Binding
         }
 
         public static AntrilResult Compile(string text, string path = "program.ant") => Compile([new SourceText(text, path)]);
+
+        /// <summary>
+        /// After syntax errors, the files that have none are still checked, so one build reports their mistakes too. The
+        /// program (the broken files as the parser recovered them) is bound on its own; of what that finds, only what is in
+        /// a file without a syntax error is reported: a broken file's other errors would be about what the parser had to
+        /// guess. Nothing is built.
+        /// </summary>
+        private static void CheckTheRest(CompilationUnit[] units, OperatorTable table, IReadOnlyList<H.HirAssembly> references, DiagnosticBag diagnostics,
+            string assemblyName, bool parallel, AntrilOptions? options, Func<CompilationUnit[], DiagnosticBag, CompilationUnit[]>? views, Dictionary<string, long> timings)
+        {
+            var broken = new HashSet<string>(diagnostics.Where(d => d.IsError).Select(d => d.Source.Path), StringComparer.Ordinal);
+            if (units.All(u => broken.Contains(u.Source.Path)))
+                return;
+            var found = new DiagnosticBag();
+            try
+            {
+                var bound = views is not null ? views(units, found) : units;
+                var expanded = Variadic.Expand(Derive.Expand(bound, found, references, table), found, references, table);
+                new Binder(assemblyName, expanded, found, parallel, references) { Operators = table, Options = options ?? AntrilOptions.Default }.Bind(timings);
+            }
+            catch (Exception)
+            {
+                // What the parser recovered may be what the compiler never sees otherwise: the syntax errors are the report.
+                return;
+            }
+            diagnostics.AddRange(found.Where(d => !broken.Contains(d.Source.Path)));
+        }
     }
 }

@@ -842,6 +842,15 @@ namespace Antril.Services
             member.Span.Start >= SourceEnd ? []
                 : Outlined(member).SelectMany(s => string.IsNullOrWhiteSpace(s.Name) ? s.Children : [s]);
 
+        /// <summary>A declaration's head as written: its first line, up to its body (`static ext(i32)`, `op +(Money a, Money b) : Money`).</summary>
+        private string Head(TextSpan span)
+        {
+            string first = source[span].Split('\n')[0];
+            int brace = first.IndexOf('{'), arrow = first.IndexOf("=>", StringComparison.Ordinal);
+            int body = brace < 0 ? arrow : arrow < 0 ? brace : Math.Min(brace, arrow);
+            return (body > 0 ? first[..body] : first).Trim();
+        }
+
         private IEnumerable<DocumentSymbol> Outlined(MemberDecl member)
         {
             var (line, column) = source.LineColumn(member.Span.Start);
@@ -860,12 +869,16 @@ namespace Antril.Services
                         _ => CompletionKind.Class,
                     };
                     (line, column) = source.LineColumn(t.NameSpan.Start);
-                    yield return new DocumentSymbol(t.Name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Named)]);
+                    // An extension's name is made up (`$ext.<file>.<offset>`): the outline shows its head, `ext(i32 n)`.
+                    string name = t.Kind == Syntax.TypeKind.Extension ? Head(t.Span) : t.Name;
+                    yield return new DocumentSymbol(name, kind, t.Kind.ToString().ToLowerInvariant(), line, column, [.. t.Members.SelectMany(Named)]);
                     break;
                 }
                 case FunctionDecl f:
                     (line, column) = source.LineColumn(f.NameSpan.Start);
-                    yield return new DocumentSymbol(f.Name, CompletionKind.Method, source[f.Span].Split('\n')[0].Trim(), line, column, []);
+                    // An operator is declared under a method name (`$op_Add`): the outline shows `op +`.
+                    string function = !f.Name.StartsWith('$') ? f.Name : Parser.OperatorSymbol(f.Name) is { } symbol ? "op " + symbol : Head(f.Span);
+                    yield return new DocumentSymbol(function, CompletionKind.Method, source[f.Span].Split('\n')[0].Trim(), line, column, []);
                     break;
                 case ConstructorDecl c:
                     yield return new DocumentSymbol("new", CompletionKind.Constructor, source[c.HeadSpan.Length > 0 ? c.HeadSpan : c.Span].Split('\n')[0].Trim(), line, column, []);
@@ -921,7 +934,7 @@ namespace Antril.Services
                 switch (span.Kind)
                 {
                     case RecordedKind.Local:
-                        Add(span.Span.Start, span.Span.Length, SemanticKind.Variable);
+                        Add(span.Span.Start, span.Span.Length, SemanticKind.Variable, span.Const ? SemanticModifiers.Readonly : SemanticModifiers.None);
                         break;
                     case RecordedKind.Parameter:
                         Add(span.Span.Start, span.Span.Length, SemanticKind.Parameter);
@@ -946,7 +959,7 @@ namespace Antril.Services
             foreach (var local in locals)
             {
                 if (!local.Parameter && local.Declared.Length == local.Name.Length && text.AsSpan(local.Declared.Start, local.Declared.Length).SequenceEqual(local.Name))
-                    Add(local.Declared.Start, local.Declared.Length, SemanticKind.Variable, SemanticModifiers.Declaration);
+                    Add(local.Declared.Start, local.Declared.Length, SemanticKind.Variable, SemanticModifiers.Declaration | (local.Const ? SemanticModifiers.Readonly : SemanticModifiers.None));
             }
             // Words that are keywords only where they stand (`const i32 x`, `import A from B`, `nameof(x)`): marked here, so
             // they read as keywords whatever the grammar makes of them.
@@ -1014,8 +1027,11 @@ namespace Antril.Services
                         Qualified(attribute.Name.Span, Semantic.Of(applied), Library(applied));
                 }
             }
-            void Declarations(MemberDecl[] members, bool inModule, string ns)
+            // `staticType`: the members of a `static class` (and of a `static ext`) are static without the word; an `ext` block's
+            // methods are called on their receiver. Where they are used they read the same (Semantic.Modifiers).
+            void Declarations(MemberDecl[] members, bool inModule, string ns, bool staticType = false)
             {
+                bool Static(Syntax.Modifiers modifiers) => staticType || (modifiers & Syntax.Modifiers.Static) != 0;
                 foreach (var member in members)
                 {
                     Applied(member.Attributes);
@@ -1039,15 +1055,17 @@ namespace Antril.Services
                                 _ when t.Implied == "Attribute" => SemanticKind.Attribute,
                                 _ => SemanticKind.Class,
                             };
-                            Add(t.NameSpan.Start, t.NameSpan.Length, kind, SemanticModifiers.Declaration);
+                            // An extension has no name of its own: its `ext` is a keyword.
+                            if (t.Kind != Syntax.TypeKind.Extension)
+                                Add(t.NameSpan.Start, t.NameSpan.Length, kind, SemanticModifiers.Declaration);
                             Generics(t.Generics);
-                            Declarations(t.Members, false, ns);
+                            Declarations(t.Members, false, ns, (t.Modifiers & Syntax.Modifiers.Static) != 0);
                             break;
                         }
                         case FunctionDecl f:
                             if (!f.Name.StartsWith('$'))
                                 Add(f.NameSpan.Start, f.NameSpan.Length, inModule ? SemanticKind.Function : SemanticKind.Method,
-                                    SemanticModifiers.Declaration | ((f.Modifiers & Syntax.Modifiers.Static) != 0 ? SemanticModifiers.Static : 0));
+                                    SemanticModifiers.Declaration | (Static(f.Modifiers) && !inModule ? SemanticModifiers.Static : 0));
                             Generics(f.Generics);
                             Parameters(f.Parameters);
                             break;
@@ -1059,11 +1077,13 @@ namespace Antril.Services
                             break;
                         case FieldDecl f:
                             Add(f.NameSpan.Start, f.NameSpan.Length, inModule ? SemanticKind.Variable : SemanticKind.Field,
-                                SemanticModifiers.Declaration | ((f.Modifiers & Syntax.Modifiers.Static) != 0 ? SemanticModifiers.Static : 0)
+                                SemanticModifiers.Declaration | (Static(f.Modifiers) && !inModule ? SemanticModifiers.Static : 0)
                                 | ((f.Modifiers & Syntax.Modifiers.Readonly) != 0 ? SemanticModifiers.Readonly : 0));
                             break;
                         case PropertyDecl p:
-                            Add(p.NameSpan.Start, p.NameSpan.Length, SemanticKind.Property, SemanticModifiers.Declaration);
+                            Add(p.NameSpan.Start, p.NameSpan.Length, SemanticKind.Property, SemanticModifiers.Declaration
+                                | (Static(p.Modifiers) ? SemanticModifiers.Static : 0)
+                                | (!p.Accessors.Any(a => !a.IsGetter) ? SemanticModifiers.Readonly : 0));
                             break;
                         case EnumMemberDecl e:
                             Add(e.Span.Start, e.Name.Length, SemanticKind.EnumMember, SemanticModifiers.Declaration | SemanticModifiers.Readonly);
