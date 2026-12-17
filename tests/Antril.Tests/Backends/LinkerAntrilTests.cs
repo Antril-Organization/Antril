@@ -199,7 +199,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             chunk DEPS:
                proj: ../lib
             """);
-        var (badCode, badText) = Larva("build", "-o", Path.Combine(root, "bad", "bad.exe"), "--backend", "x64", Path.Combine(root, "bad", "project.queen"));
+        var (badCode, badText) = Larva("build", "-o", Path.Combine(root, "bad", "bad.exe"), "--backend", Platform.Backend, Path.Combine(root, "bad", "project.queen"));
         Check("a string cannot cross from the library's domain: the frontend says where (AN1079) and the build explains it", badCode != 0 && badText.Contains("AN1079") && badText.Contains("cannot cross") && badText.Contains("System.Runtime.Exchange"), badText.Trim());
         File.WriteAllText(Path.Combine(root, "app", "project.queen"), """
             queen 1.0;
@@ -211,7 +211,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             chunk DEPS:
                proj: ../lib
             """);
-        foreach (string backend in new[] { "x64", "llvm" })
+        foreach (string backend in Platform.NativeBackends)
         {
             string exe = Path.Combine(root, "app", $"app-{backend}.exe");
             var (code, text) = Larva("build", "-o", exe, "--backend", backend, Path.Combine(root, "app", "project.queen"));
@@ -301,7 +301,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
         Environment.SetEnvironmentVariable("LARVA_DIAGNOSTICS", "1"); // the runtime prints LARVA_STATS
         try
         {
-            foreach (string backend in new[] { "llvm", "x64" })
+            foreach (string backend in Platform.NativeBackends)
             {
                 string exe = Path.Combine(root, $"trees-{backend}.exe");
                 var (code, text) = Larva("build", "-o", exe, "--backend", backend, Path.Combine(root, "project.queen"));
@@ -496,7 +496,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                name: Throws,
                type: exe
             """);
-        foreach (string backend in new[] { "llvm", "x64" })
+        foreach (string backend in Platform.NativeBackends)
         {
             string exe = Path.Combine(root, $"throws-{backend}.exe");
             var (code, text) = Larva("build", "-o", exe, "--backend", backend, Path.Combine(root, "project.queen"));
@@ -588,7 +588,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             "A circle of a radius.", "Three times the radius squared.", "The radius.", "12",
             "System.Core", "App",
         ];
-        foreach (string backend in new[] { "x64", "llvm" })
+        foreach (string backend in Platform.NativeBackends)
         {
             string exe = Path.Combine(root, "app", $"app-{backend}.exe");
             var (code, text) = Larva("build", "-o", exe, "--backend", backend, Path.Combine(root, "app", "project.queen"));
@@ -612,6 +612,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
     [Fact]
     public void A_program_loads_a_plugin_that_shares_its_runtime_and_libraries()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "plugins (Assembly.Load) are built for Windows only yet");
         string root = TestEnvironment.TempFolder("plugin-build");
         foreach (var folder in new[] { "plugin", "other", "host" })
             Directory.CreateDirectory(Path.Combine(root, folder));
@@ -796,6 +797,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
         var compilation = new CompilationOptions { Gc = programGc ?? GcConfig.Default };
         long vm = -1; int llvm = -1, x64 = -1; string detail = "";
         try { vm = Convert.ToInt64(new Interpreter(linked.Il!).Run(entry)); } catch (Exception e) { detail += $"VM: {e.Message}; "; }
+        Platform.RequireInProcessNative();
         global::Larva.Native.NativeRuntime.Reset();
         var compiled = global::Larva.Llvm.LlvmBackend.Compile(linked, new global::Larva.Llvm.LlvmOptions { Compilation = compilation });
         if (compiled.Success)

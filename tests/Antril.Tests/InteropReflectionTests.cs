@@ -16,7 +16,11 @@ namespace Antril.Tests;
 public sealed unsafe class InteropReflectionTests : CheckedTest
 {
     [Fact]
-    public void Interop_program_prints_alike_on_the_VM_x64_and_LLVM() => RunPrinting(CoreLibrary.Sources, "interop", InteropSource, InteropExpected);
+    public void Interop_program_prints_alike_on_the_VM_x64_and_LLVM()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the interop program calls Windows' libraries (ucrtbase.dll)");
+        RunPrinting(CoreLibrary.Sources, "interop", InteropSource, InteropExpected);
+    }
 
     /// <summary>
     /// `T?` of an unconstrained type parameter inside another type, given a class for T: generic code and the code
@@ -558,6 +562,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
             interpreter.Run(main);
         });
         Check($"{name} on LVM", onVm == expected, Difference(onVm, expected));
+        Platform.RequireInProcessNative();
         using (var image = x64.Program!.Load())
         {
             var onX64 = Capture(() =>

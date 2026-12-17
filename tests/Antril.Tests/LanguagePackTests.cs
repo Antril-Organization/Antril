@@ -136,15 +136,15 @@ public sealed class LanguagePackTests : CheckedTest
         Check("the .queen names the project and its type", queen.Contains("name: Demo") && queen.Contains("type: exe"), queen);
         var (again, againText) = LarvaIn(null, projects, "new", "console-app", "Demo");
         Check("larva new does not write over a project (without --force)", again == 1 && againText.Contains("exists"), againText.Trim());
-        var (buildCode, buildText) = LarvaIn(null, demo, "build", "project.queen", "--backend", "x64");
-        string exe = Path.Combine(demo, "bin", "Demo.exe");
+        var (buildCode, buildText) = LarvaIn(null, demo, "build", "project.queen", "--backend", Platform.Backend);
+        string exe = Path.Combine(demo, "bin", Platform.Exe("Demo"));
         string run = File.Exists(exe) ? RunExe(exe) : "";
         Check("the new project builds and runs", buildCode == 0 && run.Contains("Hello from Larva!"), buildText.Trim() + run);
 
         // `larva run`: the project the current folder is in, built when something changed, run.
         string inside = Path.Combine(demo, "deep", "er");
         Directory.CreateDirectory(inside);
-        var (runCode, runText) = LarvaIn(null, inside, "run", "--backend", "x64");
+        var (runCode, runText) = LarvaIn(null, inside, "run", "--backend", Platform.Backend);
         Check("larva run in a folder of the project builds it and runs it", runCode == 0 && runText.Contains("Hello from Larva!"), runText.Trim());
         var watch = Stopwatch.StartNew();
         var (againRun, againRunText) = LarvaIn(null, inside, "run");
@@ -168,7 +168,11 @@ public sealed class LanguagePackTests : CheckedTest
         Check("the Library template puts its class in the file its manifest names",
             libraryCode == 0 && File.Exists(greeter) && File.ReadAllText(greeter).Contains("into namespace Greetings") && File.ReadAllText(greeter).Contains("class Greeter"), libraryText.Trim());
         var (libraryBuild, libraryBuildText) = LarvaIn(null, Path.Combine(projects, "Greetings"), "build", "--check", "project.queen");
-        Check("and it compiles", libraryBuild == 0, libraryBuildText.Trim());
+        // A library for C is built on Windows only yet: elsewhere larva says so.
+        if (OperatingSystem.IsWindows())
+            Check("and it compiles", libraryBuild == 0, libraryBuildText.Trim());
+        else
+            Check("off Windows, larva says a library for C is built on Windows only yet", libraryBuild != 0 && libraryBuildText.Contains("Windows only"), libraryBuildText.Trim());
         var (runLibrary, runLibraryText) = LarvaIn(null, Path.Combine(projects, "Greetings"), "run");
         Check("larva run on a library says there is nothing to run", runLibrary == 1 && runLibraryText.Contains("is a library"), runLibraryText.Trim());
         var (spaces, spacesText) = LarvaIn(null, projects, "new", "Console App", "Spaced");
@@ -233,7 +237,7 @@ public sealed class LanguagePackTests : CheckedTest
         Check("…and `larva hive` alone lists its commands", usageCode == 2 && usageText.Contains("larva hive install"), usageText);
         LarvaIn(environment, null, "config", "--unset", "hive.provider");
         var (buildHere, buildHereText) = LarvaIn(environment, Path.Combine(projects, "Configured"), "build");
-        Check("larva build with no source builds the project of the folder", buildHere == 0 && File.Exists(Path.Combine(projects, "Configured", "bin", "Configured.exe")), buildHereText.Trim());
+        Check("larva build with no source builds the project of the folder", buildHere == 0 && File.Exists(Path.Combine(projects, "Configured", "bin", Platform.Exe("Configured"))), buildHereText.Trim());
     }
 
     /// <summary>What a build does with borrows when the checker is off (the default) or on, from the command line or from <c>larva config</c>.</summary>
