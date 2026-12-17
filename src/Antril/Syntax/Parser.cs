@@ -191,10 +191,12 @@ namespace Antril.Syntax
             // What is missing at the end of a line (`;` most often) is said where it goes: right after the token before it.
             if (position > 0 && kind is TokenKind.Semicolon or TokenKind.CloseParen or TokenKind.CloseBracket && OnLaterLine(Previous, Current))
             {
-                Error("AN0010", $"expected {what} after {Previous}", new TextSpan(Previous.Span.End, 0));
+                if (Error("AN0010", $"expected {what} after {Previous}", new TextSpan(Previous.Span.End, 0)) && kind == TokenKind.Semicolon)
+                    diagnostics.Fix("Add `;`", new TextSpan(Previous.Span.End, 0), ";");
                 return new Token(kind, new TextSpan(Previous.Span.End, 0), "");
             }
-            Error("AN0010", $"expected {what}, found {Current}", Current.Span);
+            if (Error("AN0010", $"expected {what}, found {Current}", Current.Span) && kind == TokenKind.CloseBrace && At(TokenKind.EndOfFile) && Unclosed() is { } open)
+                diagnostics.Relate(open.Span, "this `{` is not closed");
             return new Token(kind, new TextSpan(Current.Span.Start, 0), "");
         }
 
@@ -216,13 +218,29 @@ namespace Antril.Syntax
             Expect(TokenKind.Semicolon, "`;`");
         }
 
-        private void Error(string code, string message, TextSpan span)
+        /// <summary>Reports an error; false when one was already said at that place (and the error is not said again).</summary>
+        private bool Error(string code, string message, TextSpan span)
         {
             // One error at a place: what the parser expects next at the place of the last error (`)` after a missing
             // expression, a parameter's name after a missing `)`) follows from that error, and is not said again.
             if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Source == source && last.Span.Start == span.Start)
-                return;
+                return false;
             diagnostics.Error(code, message, source, span);
+            return true;
+        }
+
+        /// <summary>The `{` before the current token that no `}` closes (the innermost), or null.</summary>
+        private Token? Unclosed()
+        {
+            int depth = 0;
+            for (int i = Math.Min(position, tokens.Count) - 1; i >= 0; i--)
+            {
+                if (tokens[i].Kind == TokenKind.CloseBrace)
+                    depth++;
+                else if (tokens[i].Kind == TokenKind.OpenBrace && depth-- == 0)
+                    return tokens[i];
+            }
+            return null;
         }
 
         private TextSpan From(int startToken) => TextSpan.FromBounds(tokens[startToken].Span.Start, Previous.Span.End);
@@ -750,7 +768,9 @@ namespace Antril.Syntax
             {
                 // `: this(…)` is how other languages write it: say Antril's way, and read it as that.
                 Next();
-                Error("AN0043", "a constructor calls another of its type with `: (…)`: `new() : (0, 0);`, without `this`", Next().Span);
+                var self = Next();
+                if (Error("AN0043", "a constructor calls another of its type with `: (…)`: `new() : (0, 0);`, without `this`", self.Span))
+                    diagnostics.Fix("Remove `this`", self.Span, "");
                 thisArguments = ParseArguments();
             }
             if (thisArguments is null && At(TokenKind.Semicolon))

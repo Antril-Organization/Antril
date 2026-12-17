@@ -1127,7 +1127,21 @@ namespace Antril.Services
         {
             var (line, column) = source.LineColumn(d.Span.Start);
             var (endLine, endColumn) = source.LineColumn(d.Span.End);
-            return new Problem(d.IsError ? ProblemSeverity.Error : ProblemSeverity.Warning, d.Code, d.Message, line, column, endLine, endColumn);
+            return new Problem(d.IsError ? ProblemSeverity.Error : ProblemSeverity.Warning, d.Code, d.Message, line, column, endLine, endColumn)
+            {
+                Related = [.. d.Related.Select(r =>
+                {
+                    var (l, c) = source.LineColumn(r.Span.Start);
+                    var (el, ec) = source.LineColumn(r.Span.End);
+                    return new ProblemPlace(l, c, el, ec, r.Message);
+                })],
+                Fixes = [.. d.Fixes.Select(f =>
+                {
+                    var (l, c) = source.LineColumn(f.Span.Start);
+                    var (el, ec) = source.LineColumn(f.Span.End);
+                    return new ProblemFix(f.Title, l, c, el, ec, f.Text);
+                })],
+            };
         })];
         private Problem[]? problems;
     }
