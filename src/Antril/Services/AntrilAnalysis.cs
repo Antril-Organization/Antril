@@ -708,6 +708,20 @@ namespace Antril.Services
             return found is { Type: { } type } && !BodyBinder.HasError(type) ? new ValueInfo(kind, Global(type)) : null;
         }
 
+        /// <summary>
+        /// The type binding gave a local declared at <paramref name="offset"/> (a lambda's parameter written without one),
+        /// as Antril writes it; null where it is not used, or binding could not work it out.
+        /// </summary>
+        public string? LocalTypeDeclaredAt(int offset)
+        {
+            foreach (var span in spans)
+            {
+                if (span.Kind == RecordedKind.Local && span.Declared.Start == offset && span.Declared.Length > 0 && span.Type is { } type && !BodyBinder.HasError(type))
+                    return AntrilView.Instance.Type(Global(type), Catalog, GenericNames.None);
+            }
+            return null;
+        }
+
         /// <summary>The range the hover is about: the token at <paramref name="offset"/> (0-based lines and columns).</summary>
         public (int Line, int Column, int EndLine, int EndColumn)? HoverRange(int offset)
         {

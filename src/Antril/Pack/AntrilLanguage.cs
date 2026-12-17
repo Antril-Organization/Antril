@@ -959,7 +959,41 @@ namespace Antril.Pack
                     });
                 }
             }
-            return hints;
+            // A lambda's parameters written without a type (`(a, b) => a - b`): the type each was given, where it goes.
+            for (int i = 1; i < tokens.Count; i++)
+            {
+                if (tokens[i].Kind != TokenKind.Arrow)
+                    continue;
+                var names = new List<Token>();
+                if (tokens[i - 1].Kind == TokenKind.Identifier)
+                    names.Add(tokens[i - 1]);
+                else if (tokens[i - 1].Kind == TokenKind.CloseParen)
+                {
+                    // Each parameter a name alone: `(a, b)`; a typed one (`(i32 a)`, a function's) has no hint to give.
+                    int j = i - 2;
+                    bool alone = true;
+                    while (j > 0 && tokens[j].Kind != TokenKind.OpenParen)
+                    {
+                        if (tokens[j].Kind == TokenKind.Identifier && tokens[j - 1].Kind is TokenKind.OpenParen or TokenKind.Comma)
+                            names.Add(tokens[j]);
+                        else if (tokens[j].Kind != TokenKind.Comma)
+                            alone = false;
+                        j--;
+                    }
+                    if (!alone)
+                        names.Clear();
+                }
+                foreach (var name in names)
+                {
+                    if (analysis.LocalTypeDeclaredAt(name.Span.Start) is not { } type)
+                        continue;
+                    var (line, character) = Position(text, name.Span.Start);
+                    hints.Add((JsonNode)new JsonObject { ["line"] = line, ["character"] = character, ["label"] = type, ["kind"] = 1, ["paddingRight"] = true });
+                }
+            }
+            // In order of place, as the editor shows them.
+            var ordered = hints.OrderBy(h => h!["line"]!.GetValue<int>()).ThenBy(h => h!["character"]!.GetValue<int>()).Select(h => h!.DeepClone()).ToArray();
+            return new JsonArray(ordered);
 
             static bool IsLiteral(List<Token> tokens, int first, int last)
             {
