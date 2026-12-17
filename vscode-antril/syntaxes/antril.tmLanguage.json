@@ -141,17 +141,6 @@
           }
         },
         {
-          "match": "\\b(func)\\s+([A-Za-z_]\\w*)\\s*(?=[<(])",
-          "captures": {
-            "1": {
-              "name": "storage.type.func.antril"
-            },
-            "2": {
-              "name": "entity.name.type.antril"
-            }
-          }
-        },
-        {
           "match": "\\b(into)\\s+(namespace)\\s+([\\w.]+)",
           "captures": {
             "1": {
@@ -294,6 +283,50 @@
           "match": "\\b(typeof|default)\\b(?=\\s*\\()"
         },
         {
+          "comment": "base where it names the object as its base class (base.Area(), : base(m)); elsewhere (base class, base get;) a modifier",
+          "name": "variable.language.base.antril",
+          "match": "\\b(base)\\b(?=\\s*[.(])"
+        },
+        {
+          "comment": "Words that are keywords only where they stand: yield x; / yield break;, checked { } / checked(x), derive class, var in a pattern (is var x), static loop (field T f in …)",
+          "name": "keyword.control.yield.antril",
+          "match": "\\b(yield)\\b(?=\\s+[^\\s=;.,)\\]}])"
+        },
+        {
+          "name": "keyword.other.checked.antril",
+          "match": "\\b(checked|unchecked)\\b(?=\\s*[({])"
+        },
+        {
+          "name": "storage.modifier.derive.antril",
+          "match": "\\b(derive)\\b(?=\\s+[A-Za-z_])"
+        },
+        {
+          "comment": "var only declares a pattern's variable (x is var n, case var n): a word followed by a name",
+          "name": "storage.type.var.antril",
+          "match": "\\b(var)\\b(?=\\s+[A-Za-z_]\\w*\\b)"
+        },
+        {
+          "name": "keyword.other.field.antril",
+          "match": "(?<=\\()\\s*(field)\\b(?=\\s+[A-Za-z_]\\w*\\s+[A-Za-z_]\\w*\\s+in\\b)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.field.antril"
+            }
+          }
+        },
+        {
+          "comment": "What a view or the compiler gives: $resource(\"logo.png\"), $type(x), $element(x)",
+          "match": "(\\$)(resource|type|element)\\b(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.other.compiler.antril"
+            },
+            "2": {
+              "name": "keyword.other.compiler.antril"
+            }
+          }
+        },
+        {
           "name": "storage.modifier.antril",
           "match": "\\b(public|private|internal|friendly|inherited|file|fixed|readonly|static|virtual|override|base|unsafe|region|variadic|out|extern|bitflag|final|async|const)\\b|\\b(left|right)\\b(?=\\s+op\\b)|\\b(precedence|associativity)\\b(?=\\s*\\()"
         },
@@ -331,8 +364,8 @@
           "match": "\\b(bool|i8|i16|i32|i64|i128|i256|u8|u16|u32|u64|u128|u256|iptr|uptr|f16|f32|f64|f128|f256|char|str|any|void)\\b"
         },
         {
-          "comment": "A type used through its name: Console.WriteLine, Array.Sort, Int32.TryParse (a capitalized name before a dot)",
-          "match": "\\b([A-Z]\\w*)(?=\\s*\\.\\s*[A-Za-z_])",
+          "comment": "A type used through its name: Console.WriteLine, Array.Sort, Int32.TryParse (a capitalized name before a dot); not a member read through a dot (shape.Bounds.Width), which the semantic tokens color",
+          "match": "(?<![.\\w])([A-Z]\\w*)(?=\\s*\\.\\s*[A-Za-z_])",
           "name": "entity.name.type.antril"
         },
         {

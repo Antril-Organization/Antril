@@ -178,3 +178,52 @@ test('an unfinished interpolation releases the following declaration', () => {
         assert.ok(!after.includes('meta.interpolation.antril'), hole);
     }
 });
+
+test('words that are keywords only where they stand, base and this, and members read through a dot', () => {
+    const words = `
+derive class Circle : Shape
+{
+public:
+    new(f64 r) : base(r) { }
+    override Area() : f64 => base.Area() + this.Radius;
+    Sizes() : Seq<i32>
+    {
+        yield 1;
+        yield break;
+    }
+    Safe(i32 a, i32 b) : i32 => checked(a + b) + unchecked { a * b };
+    Each() { static loop (field T f in Circle) { } }
+    Kind(any? o) : i32 => o is var n ? 1 : 0;
+    Logo() : u8[] => $resource("logo.png");
+    Wide() : f64 => this.Bounds.Width + Console.Out.Width;
+}
+`;
+    const tokens = tokenize(grammar, words);
+    const scopes = (word, occurrence = 1) => scopesOf(tokens, word, occurrence);
+    const is = (word, scope, occurrence = 1) =>
+        assert.ok(scopes(word, occurrence).some(s => s.startsWith(scope)), `${word}: ${scope} expected, it is ${scopes(word, occurrence).join(' ') || 'plain'}`);
+    const isNot = (word, scope, occurrence = 1) =>
+        assert.ok(!scopes(word, occurrence).some(s => s.startsWith(scope)), `${word}: no ${scope} expected, it is ${scopes(word, occurrence).join(' ')}`);
+    is('derive class', 'storage.modifier.derive');
+    is('base(r)', 'variable.language');
+    is('base.Area', 'variable.language');
+    isNot('base.Area', 'storage.modifier');
+    is('this.Radius', 'variable.language');
+    is('yield 1', 'keyword.control.yield');
+    is('yield break', 'keyword.control.yield');
+    is('checked(a', 'keyword.other.checked');
+    is('unchecked {', 'keyword.other.checked');
+    is('field T', 'keyword.other.field');
+    is('var n', 'storage.type.var');
+    is('$resource', 'keyword.other.compiler');
+    is('resource(', 'keyword.other.compiler');
+    // A capitalized name before a dot is a type (Console.Out), not when it is itself read through a dot (this.Bounds.Width).
+    is('Console.Out', 'entity.name.type');
+    isNot('Bounds.Width', 'entity.name.type');
+    isNot('Out.Width', 'entity.name.type');
+});
+
+test('the old `func Name(` declaration is not a rule of the grammar any more', () => {
+    const tokens = tokenize(grammar, 'func Sum(i32 a) : i32 => a;');
+    assert.ok(!scopesOf(tokens, 'Sum').some(s => s.startsWith('entity.name.type')), scopesOf(tokens, 'Sum').join(' '));
+});
