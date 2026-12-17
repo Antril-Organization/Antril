@@ -194,10 +194,10 @@ public sealed class ServicesTests : CheckedTest
         LanguageViews.Register(antril);
         Check("views by name and extension", LanguageViews.Get("hir") is HirView && LanguageViews.Get(".ant") == antril && LanguageViews.Get("antril") == antril);
         var text = catalog.Find("System.String")!;
-        Check("Antril header", antril.Header(text) == "public final class String<T : [u8, u16, u32]> : IHashable<String<T>>, IComparable<String<T>>, IToString", antril.Header(text));
-        Check("HIR header", hir.Header(text) == "public class System.String<T> : System.Any, System.IHashable<System.String<T>>, System.IComparable<System.String<T>>, System.IToString", hir.Header(text));
+        Check("Antril header", antril.Header(text) == "public final class String<T : [u8, u16, u32]> : IHashable<String<T>>, IComparable<String<T>>, IToString, IIterable<T>, IIndexable<i32, T>", antril.Header(text));
+        Check("HIR header", hir.Header(text) == "public class System.String<T> : System.Any, System.IHashable<System.String<T>>, System.IComparable<System.String<T>>, System.IToString, System.IIterable<T>, System.IIndexable<i32, T>", hir.Header(text));
         var dictionary = catalog.Find("System.Collections.Dictionary")!;
-        Check("generic constraints in the header", antril.Header(dictionary) == "public class Dictionary<K : IHashable<K>, V>", antril.Header(dictionary));
+        Check("generic constraints in the header", antril.Header(dictionary) == "public class Dictionary<K : IHashable<K>, V> : IIterable<KeyValuePair<K, V>>, IMutableIndexable<K, V>", antril.Header(dictionary));
         var sort = catalog.Find("System.Array")!.Declared.First(m => m.Name == "Sort" && m.Parameters.Count == 2 && m.Parameters[1].Type is H.FuncType);
         Check("a func parameter", antril.Signature(sort) == "Sort<T>(T[] items, func<T, T> : i32 order)", antril.Signature(sort));
         var tryParse = catalog.Find("System.Int32")!.Declared.First(m => m.Name == "TryParse");
@@ -207,7 +207,7 @@ public sealed class ServicesTests : CheckedTest
         var listing = antril.Listing(catalog, "System.IO");
         Check("a namespace listing", listing.Contains("public static class File") && listing.Contains("public enum FileMode"), listing);
         var decompiled = antril.Decompile(catalog.Find("System.Collections.List")!);
-        Check("List decompiled: sections, loops, lambdas' types", decompiled.Contains("\t\tpublic:\n") && decompiled.Contains("loop (i32 i = 0..count)") && decompiled.Contains("Where(func<T> : bool predicate) : List<T>"),
+        Check("List decompiled: sections, loops, lambdas' types", decompiled.Contains("\t\tpublic:\n") && decompiled.Contains("loop (i32 i = 0..count)") && decompiled.Contains("FindIndex(func<T> : bool predicate) : i32"),
             decompiled[..Math.Min(400, decompiled.Length)]);
         Check("decompiled bodies keep the sugar (`a + b`, `list[i]`)", antril.Decompile(catalog.Find("System.Exception")!) is var ex && !ex.Contains("Concat("), ex);
 
@@ -540,7 +540,7 @@ public sealed class ServicesTests : CheckedTest
         Check("definition of `total`: its declaration", definition is { } d && text.Split('\n')[d.Line - 1].Contains("i32 total = 0;"), definition?.ToString());
         int typeName = text.IndexOf("List<Item> items", StringComparison.Ordinal) + 1;
         hover = service.Hover(analysis, typeName);
-        Check("hover on `List`: the header and the doc", hover?.Signature == "public class List<T>", hover?.Signature);
+        Check("hover on `List`: the header and the doc", hover?.Signature == "public class List<T> : IIterable<T>, IMutableIndexable<i32, T>", hover?.Signature);
         definition = service.Definition(analysis, typeName);
         Check("definition of `List`: System.Core's List.ant", definition is { } listSpot && listSpot.File.EndsWith("List.ant") && listSpot.Line > 0, definition?.ToString());
         int add2 = text.IndexOf("items.Add(", StringComparison.Ordinal) + 7;

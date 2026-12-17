@@ -247,13 +247,13 @@ public sealed class WebPlatformTests : CheckedTest
 
         Larva(str arguments) : JsonValue
         {
-            ProcessResult answer = Process.Run(new ProcessStartInfo("dotnet", "\"" + (Environment.GetEnvironmentVariable("LARVA_CLI") ?? "") + "\" " + arguments), 60000);
+            ProcessResult answer = Process.Run(new ProcessStartInfo("dotnet", "\"" + (Environment.GetEnvironmentVariable("LARVA_CLI") ?? "") + "\" " + arguments), TimeSpan.FromSeconds((i64)60));
             if (answer.ExitCode != 0)
                 throw new InvalidOperationException(answer.Error);
             return JsonValue.Parse(answer.Output);
         }
 
-        Field(JsonValue from, str key) : JsonValue => from.Get(key) ?? JsonValue.Parse("null");
+        Field(JsonValue from, str key) : JsonValue => from.TryGet(key) ?? JsonValue.Parse("null");
 
         Color(str text) : str
         {
@@ -301,21 +301,21 @@ public sealed class WebPlatformTests : CheckedTest
             app.Post("/login/oauth/access_token", c =>
             {
                 WebForm form = c.Request.Form;
-                if (form.Get("client_secret", "") != "secret" || form.Get("code", "") != "the-code")
+                if ((form.TryGet("client_secret") ?? "") != "secret" || (form.TryGet("code") ?? "") != "the-code")
                     c.Response.Json("{\"error\":\"bad_verification_code\",\"error_description\":\"The code is wrong.\"}");
                 else
                     c.Response.Json("{\"access_token\":\"gho_x\",\"scope\":\"read:user\"}");
             });
             app.Get("/user", c =>
             {
-                if (c.Request.Headers.Get("Authorization", "") != "Bearer gho_x")
+                if ((c.Request.Headers.TryGet("Authorization") ?? "") != "Bearer gho_x")
                     throw new HttpException(401, "who?");
                 c.Response.Json("{\"id\":9007199254740993,\"login\":\"ana\",\"name\":\"Ana Ñ\"}");
             });
             return app;
         }
 
-        Field(JsonValue from, str key) : str => from.Get(key) is JsonValue found && !found.IsNull ? found.AsString : "";
+        Field(JsonValue from, str key) : str => from.TryGet(key) is JsonValue found && !found.IsNull ? found.AsString : "";
 
         // The site: away to GitHub with a state in a protected cookie, and back with it.
         Site(str github, func<str> : str own) : WebApp
@@ -338,19 +338,19 @@ public sealed class WebPlatformTests : CheckedTest
             {
                 str expected = states.Unprotect(c.Request.Cookie("state") ?? "") ?? "";
                 c.Response.DeleteCookie("state");
-                str state = c.Request.Query.Get("state", "");
+                str state = (c.Request.Query.TryGet("state") ?? "");
                 if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(expected.Units(), state.Units()))
                     throw new HttpException(400, "not asked here");
                 Dictionary<str, str> fields = new Dictionary<str, str>();
                 fields.Set("client_id", "id");
                 fields.Set("client_secret", "secret");
-                fields.Set("code", c.Request.Query.Get("code", ""));
+                fields.Set("code", (c.Request.Query.TryGet("code") ?? ""));
                 JsonValue answer = JsonValue.Parse(HttpClient.Send(new HttpRequest("POST", github + "/login/oauth/access_token").Form(fields).With("Accept", "application/json")).Body);
                 if (Field(answer, "error").Length > 0)
                     throw new HttpException(502, Field(answer, "error_description"));
                 HttpResponse who = HttpClient.Send(new HttpRequest("GET", github + "/user").With("Authorization", "Bearer " + Field(answer, "access_token")));
                 JsonValue user = JsonValue.Parse(who.Body);
-                signIn.In(c, new WebUser(user.Get("id") is JsonValue id ? id.AsInteger + "" : "", Field(user, "name")), true);
+                signIn.In(c, new WebUser(user.TryGet("id") is JsonValue id ? id.AsInteger + "" : "", Field(user, "name")), true);
                 c.Response.Redirect("/");
             });
             return app;
@@ -393,7 +393,7 @@ public sealed class WebPlatformTests : CheckedTest
 
             Dictionary<str, str> jar = new Dictionary<str, str>();
             Console.WriteLine(Visit(home + "/", jar).Body);
-            Uri away = Uri.Parse(Visit(home + "/github", jar).Headers.Get("Location", ""));
+            Uri away = Uri.Parse((Visit(home + "/github", jar).Headers.TryGet("Location") ?? ""));
             Console.WriteLine(away.Path + " " + (away.Query.IndexOf("redirect_uri=http%3A%2F%2F127.0.0.1%3A" + port + "%2Fgithub%2Fback") > 0));
             str state = away.Query.Substring(away.Query.IndexOf("&state=") + 7);
             Console.WriteLine("without its cookie " + Visit(home + "/github/back?code=the-code&state=" + state, new Dictionary<str, str>()).Status);
@@ -403,7 +403,7 @@ public sealed class WebPlatformTests : CheckedTest
             Visit(home + "/github", other);
             Console.WriteLine("back " + Visit(home + "/github/back?code=the-code&state=" + state, jar).Status);
             Console.WriteLine(Visit(home + "/", jar).Body);
-            Uri again = Uri.Parse(Visit(home + "/github", jar).Headers.Get("Location", ""));
+            Uri again = Uri.Parse((Visit(home + "/github", jar).Headers.TryGet("Location") ?? ""));
             Console.WriteLine("a wrong code " + Visit(home + "/github/back?code=x&state=" + again.Query.Substring(again.Query.IndexOf("&state=") + 7), jar).Status);
             near.Stop(1000);
             far.Stop(1000);
@@ -454,7 +454,7 @@ public sealed class WebPlatformTests : CheckedTest
             if (what == "sleep")
             {
                 Console.Error.WriteLine("asleep");
-                Thread.Sleep(20000);
+                Thread.Sleep(TimeSpan.FromSeconds((i64)20));
             }
             return what == "end" ? 3 : 0;
         }
@@ -467,14 +467,14 @@ public sealed class WebPlatformTests : CheckedTest
 
             // More than any pipe holds, both ways at once.
             str text = "0123456789abcdef".Repeat(1 << 17);
-            ProcessResult echoed = Process.Run(new ProcessStartInfo(me, "echo"), 60000, text);
+            ProcessResult echoed = Process.Run(new ProcessStartInfo(me, "echo"), TimeSpan.FromSeconds((i64)60), text);
             Console.WriteLine("echo " + (echoed.Output == text) + " " + echoed.ExitCode + " " + echoed.TimedOut);
 
             // One that never reads what it is sent: its time counts all the same.
             i64 since = Environment.TickCount64;
             ProcessStartInfo deaf = new ProcessStartInfo(me, "sleep");
             deaf.RedirectStandardError = true;
-            ProcessResult late = Process.Run(deaf, 1500, text);
+            ProcessResult late = Process.Run(deaf, TimeSpan.FromMilliseconds((i64)1500), text);
             Console.WriteLine("deaf " + late.TimedOut + " " + (Environment.TickCount64 - since < 12000) + " " + late.Error.Trim());
 
             List<str> words = new List<str>();
@@ -489,7 +489,7 @@ public sealed class WebPlatformTests : CheckedTest
             since = Environment.TickCount64;
             ProcessStartInfo tree = new ProcessStartInfo(me, "leave");
             tree.KillTree = true;
-            ProcessResult left = Process.Run(tree, 0 + 3000);
+            ProcessResult left = Process.Run(tree, TimeSpan.FromMilliseconds((i64)3000));
             Console.WriteLine("tree " + left.Output.Trim() + " " + (Environment.TickCount64 - since < 12000));
 
             // Eight threads that wait for the same program are told the same.
@@ -498,7 +498,7 @@ public sealed class WebPlatformTests : CheckedTest
             List<Thread> threads = new List<Thread>();
             loop (i32 i = 0..8)
             {
-                Thread thread = new Thread(() => { if (waited.PollExit(20000)) codes.Add(1); });
+                Thread thread = new Thread(() => { if (waited.PollExit(TimeSpan.FromMilliseconds(20000))) codes.Add(1); });
                 thread.Start();
                 threads.Add(thread);
             }
@@ -510,7 +510,7 @@ public sealed class WebPlatformTests : CheckedTest
             ProcessStartInfo gone = new ProcessStartInfo(me, "end");
             gone.RedirectStandardInput = true;
             Process ended = Process.Start(gone);
-            ended.PollExit(20000);
+            ended.PollExit(TimeSpan.FromMilliseconds(20000));
             str wrote = "written";
             try { ended.StandardInput.Write(text.Units(), 0, text.Length); } catch (IOException e) { wrote = "refused"; }
             Console.WriteLine("to nobody " + wrote);
@@ -534,10 +534,10 @@ public sealed class WebPlatformTests : CheckedTest
                 try { next.Output.Read(new u8[10], 0, 10); told.Add(1); } catch (IOException e) { told.Add(1); }
             });
             reader.Start();
-            Thread.Sleep(200);
+            Thread.Sleep(TimeSpan.FromMilliseconds(200));
             next.Kill();
             next.Close();
-            Console.WriteLine("told " + reader.Join(10000) + " " + told.Load());
+            Console.WriteLine("told " + reader.Join(TimeSpan.FromMilliseconds(10000)) + " " + told.Load());
 
             try { new TcpListener("127.0.0.1\0", 0); Console.WriteLine("listens"); } catch (Exception e) { Console.WriteLine("no address"); }
             File.WriteAllText("from.txt", "1");
@@ -598,7 +598,7 @@ public sealed class WebPlatformTests : CheckedTest
             Console.WriteLine("zip " + new ZipArchive(commented).Entries.Count);
 
             // What signs in here is not sent to whom this one sends to.
-            HttpServer other = new HttpServer(c => c.Response.Text("[" + c.Request.Headers.Get("Authorization", "") + c.Request.Headers.Get("X-Key", "") + "] " + c.Request.Headers.Get("Accept", "")));
+            HttpServer other = new HttpServer(c => c.Response.Text("[" + (c.Request.Headers.TryGet("Authorization") ?? "") + (c.Request.Headers.TryGet("X-Key") ?? "") + "] " + (c.Request.Headers.TryGet("Accept") ?? "")));
             str far = "http://127.0.0.1:" + other.Listen("127.0.0.1", 0);
             other.Start();
             HttpServer server = new HttpServer(c =>
@@ -608,7 +608,7 @@ public sealed class WebPlatformTests : CheckedTest
                 else if (c.Request.Path == "/here")
                     c.Response.Redirect("/");
                 else
-                    c.Response.Text("[" + c.Request.Headers.Get("Authorization", "") + "]");
+                    c.Response.Text("[" + (c.Request.Headers.TryGet("Authorization") ?? "") + "]");
             });
             str near = "http://127.0.0.1:" + server.Listen("127.0.0.1", 0);
             server.Start();
@@ -978,7 +978,7 @@ public sealed class WebPlatformTests : CheckedTest
         {
             if (Build("Colors", Colors, backend) is { } exe)
                 Same($"{backend}: colored, and List<T> with its members", LarvaCommand.Execute(exe, new Dictionary<string, string> { ["LARVA_CLI"] = Repositories.LarvaCli }),
-                    "<span class=\"tk-keyword\">return</span> <span class=\"tk-string\">&quot;ñ&lt;&quot;</span> + <span class=\"tk-number\">1</span>; <span class=\"tk-comment\">// fin</span>\npublic class List<T> true");
+                    "<span class=\"tk-keyword\">return</span> <span class=\"tk-string\">&quot;ñ&lt;&quot;</span> + <span class=\"tk-number\">1</span>; <span class=\"tk-comment\">// fin</span>\npublic class List<T> : IIterable<T>, IMutableIndexable<i32, T> true");
         }
     }
 
