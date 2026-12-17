@@ -30,6 +30,12 @@ namespace Antril.Services
         /// <summary>What each keyword (and each word a place makes one) does, and the page of the reference that says more.</summary>
         private static readonly Dictionary<string, (string Says, string Page)> keywordHelp = new(StringComparer.Ordinal)
         {
+            // The attributes the compiler reads (a hover on their name: `[Inline]`).
+            ["[Inline]"] = ("Asks the back end to inline every call of the function.", "attributes"),
+            ["[NoInline]"] = ("Asks the back end never to inline the function.", "attributes"),
+            ["[Import]"] = ("A C function of a native library: `[Import(\"lib\")]`, or `[Import(\"lib\", \"Entry\")]` for another name; the function has no body.", "interop"),
+            ["[Export]"] = ("Makes a static function a C symbol: `[Export]`, or `[Export(\"name\")]` for another name.", "interop"),
+            ["[Primitive]"] = ("Says which primitive type a `value` type of the core library stands for (`[Primitive(\"i32\")]`).", "attributes"),
             ["import"] = ("Brings a namespace's names into this file (`import System;`), or one type of it (`import List from System.Collections;`), with an alias after `as`.", "source-files"),
             ["into"] = ("Puts the declarations in its braces into a namespace (`into namespace App { … }`).", "source-files"),
             ["namespace"] = ("A namespace: a group of types and functions under one name.", "source-files"),

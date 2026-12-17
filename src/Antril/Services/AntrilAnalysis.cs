@@ -651,6 +651,9 @@ namespace Antril.Services
         /// <summary>The word at <paramref name="offset"/> as the lexer reads it (a keyword or a name); null in a string, a number or a comment.</summary>
         public string? WordAt(int offset)
         {
+            // An attribute the compiler reads (`[Inline]`): said as it is written, for what it does.
+            if (AttributeAt(offset) is { } attribute && AttributeType(attribute, offset) is null)
+                return $"[{attribute.Name.Parts[^1]}]";
             foreach (var token in Syntax.Lexer.Tokenize(new SourceText(Text, "word.ant"), new DiagnosticBag()))
             {
                 if (token.Span.Start > offset)
@@ -773,6 +776,36 @@ namespace Antril.Services
             ? " : " + string.Join(", ", p.Constraints.Select(c => source.Text.Substring(c.Span.Start, c.Span.Length)))
             : null;
 
+        /// <summary>The attribute whose name is at <paramref name="offset"/> (<c>[FriendOf(T)]</c>: <c>FriendOf</c>), or null.</summary>
+        private AttributeSyntax? AttributeAt(int offset)
+        {
+            if (offset >= SourceEnd)
+                return null;
+            AttributeSyntax? In(IEnumerable<MemberDecl> members)
+            {
+                foreach (var member in members)
+                {
+                    foreach (var attribute in member.Attributes)
+                    {
+                        if (attribute.Name.Span.Start <= offset && offset <= attribute.Name.Span.End)
+                            return attribute;
+                    }
+                    var inner = member switch { NamespaceDecl n => In(n.Members), TypeDecl t => In(t.Members), _ => null };
+                    if (inner is not null)
+                        return inner;
+                }
+                return null;
+            }
+            return In(unit.Members);
+        }
+
+        /// <summary>The type an attribute names (<c>FriendOf</c>: <c>FriendOfAttribute</c>), or null for one the compiler reads.</summary>
+        private CatalogType? AttributeType(AttributeSyntax attribute, int offset)
+        {
+            string name = attribute.Name.Parts[^1];
+            return TypeNamed(name.EndsWith("Attribute", StringComparison.Ordinal) ? name : name + "Attribute", offset) ?? TypeNamed(name, offset);
+        }
+
         public SymbolInfo? SymbolAt(int offset)
         {
             RecordedSpan? best = null;
@@ -788,6 +821,9 @@ namespace Antril.Services
             // A keyword that names a type (`i32`, `str`, `any`): the type it stands for (System.Int32…).
             if (KeywordTypeAt(offset) is { } keyword)
                 return new SymbolInfo(SymbolKind.Type, keyword.Name) { CatalogType = keyword };
+            // An attribute that is a type of the program or a library (`[FriendOf(T)]`): that type.
+            if (AttributeAt(offset) is { } attribute && AttributeType(attribute, offset) is { } attributeType)
+                return new SymbolInfo(SymbolKind.Type, attributeType.Name) { CatalogType = attributeType };
             // A type parameter where it is declared (`<T : snumber>`).
             if (offset < SourceEnd && GenericParameter(offset, null) is { } declared)
                 return new SymbolInfo(SymbolKind.TypeParameter, declared.Name) { Constraints = Constraints(declared) };
@@ -827,6 +863,9 @@ namespace Antril.Services
                 }
                 case RecordedKind.Type when Catalog.Resolve(span.Token, program) is { } type:
                     return new SymbolInfo(SymbolKind.Type, type.Name) { CatalogType = type };
+                // An operator a type declares: that method (not a call of a library's method, as `+` of strings is).
+                case RecordedKind.Operator when Catalog.Resolve(span.Member, span.MemberKind, program) is { } op && op.Name.StartsWith("$op_", StringComparison.Ordinal):
+                    return new SymbolInfo(SymbolKind.Member, op.Name) { Member = op, CatalogType = op.Type };
                 case RecordedKind.Member when Catalog.Resolve(span.Member, span.MemberKind, program) is { } member:
                 {
                     MemberView? view = null;

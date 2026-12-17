@@ -1070,6 +1070,12 @@ namespace Antril.Binding
         private void Record(Expr expression, H.Expr bound)
         {
             recorder!.Add(new RecordedSpan(source, expression.Span, RecordedKind.Expression) { Type = bound.Type });
+            // An operator a type declares (`a + b` with `op +(Money, Money)`): its symbol, between the operands.
+            if (bound is H.CallExpr { Receiver: null } operatorCall && OperatorSpan(expression) is { } symbolSpan)
+            {
+                recorder.Add(new RecordedSpan(source, symbolSpan, RecordedKind.Operator) { Member = operatorCall.Method, MemberKind = H.MemberKind.Method, Type = operatorCall.Type });
+                return;
+            }
             var nameSpan = expression switch
             {
                 // The name alone, without its type arguments (`Convert<i32>(x)`: `Convert`).
@@ -1103,6 +1109,31 @@ namespace Antril.Binding
                     recorder.Add(new RecordedSpan(source, span, RecordedKind.Member) { Member = constructor, MemberKind = H.MemberKind.Method, Receiver = n.Type, Type = n.Type });
                     break;
             }
+        }
+
+        /// <summary>The operator's symbol of <c>a + b</c> (after the left operand) or <c>-a</c> (its first character), or null.</summary>
+        private TextSpan? OperatorSpan(Expr expression)
+        {
+            string text = source.Text;
+            switch (expression)
+            {
+                case BinaryExpr b:
+                {
+                    string symbol = Symbol(b.Operator);
+                    int at = b.Left.Span.End;
+                    while (at < b.Right.Span.Start && char.IsWhiteSpace(text[at]))
+                        at++;
+                    return at + symbol.Length <= b.Right.Span.Start && text.AsSpan(at, symbol.Length).SequenceEqual(symbol) ? new TextSpan(at, symbol.Length) : null;
+                }
+                case UnaryExpr u when u.Span.Start < u.Operand.Span.Start:
+                {
+                    int length = u.Operand.Span.Start - u.Span.Start;
+                    while (length > 0 && char.IsWhiteSpace(text[u.Span.Start + length - 1]))
+                        length--;
+                    return length is > 0 and <= 3 ? new TextSpan(u.Span.Start, length) : null;
+                }
+            }
+            return null;
         }
 
         private bool HasResource(string name)
@@ -4644,8 +4675,8 @@ namespace Antril.Binding
                 }
             }
             return Failed("AN2084", explicitly
-                ? $"a `{Show(from)}` cannot be converted to `{Show(target)}`"
-                : $"a `{Show(from)}` is not a `{Show(target)}`{(Cost(value, target) is null && from is H.PrimitiveType && target is H.PrimitiveType ? " (cast it: it may lose information)" : "")}", span);
+                ? $"`{Show(from)}` cannot be converted to `{Show(target)}`"
+                : $"expected `{Show(target)}`, found `{Show(from)}`{(Cost(value, target) is null && from is H.PrimitiveType && target is H.PrimitiveType ? " (cast it: it may lose information)" : "")}", span);
         }
 
         // ── Switch and patterns ────────────────────────────

@@ -3,7 +3,11 @@ using H = Larva.Hir;
 
 namespace Antril.Binding
 {
-    internal enum RecordedKind : byte { Expression, Local, Parameter, Type, Member, Namespace }
+    /// <summary>
+    /// What a span is. <see cref="Operator"/>: the operator of <c>a + b</c> that calls one a type declares (its
+    /// <c>Member</c>): a hover and a definition, not a name (no color, no rename).
+    /// </summary>
+    internal enum RecordedKind : byte { Expression, Local, Parameter, Type, Member, Namespace, Operator }
 
     /// <summary>A span of source and what binding made of it.</summary>
     internal sealed record RecordedSpan(SourceText Source, TextSpan Span, RecordedKind Kind)
