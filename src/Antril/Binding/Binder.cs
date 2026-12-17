@@ -143,6 +143,23 @@ namespace Antril.Binding
 
         internal void Error(string code, string message, SourceText source, TextSpan span) => Diagnostics.Error(code, message, source, span);
 
+        /// <summary>
+        /// A member of a <c>static class</c> is static without saying it (D6): <c>static</c> written there is warned (AN1434),
+        /// with the fix that takes it out. <paramref name="start"/>..<paramref name="end"/> is the declaration before its type
+        /// (or a method's name), where the modifiers are.
+        /// </summary>
+        private void StaticNotWritten(TypeSymbol owner, Modifiers modifiers, string name, int start, int end, SourceText source)
+        {
+            if (!owner.IsStatic || owner.IsModule || owner.IsExtension || (modifiers & Modifiers.Static) == 0 || end <= start || end > source.Text.Length)
+                return;
+            var word = System.Text.RegularExpressions.Regex.Match(source.Text[start..end], @"\bstatic\b[ \t]*");
+            if (!word.Success)
+                return;
+            var span = new TextSpan(start + word.Index, "static".Length);
+            Diagnostics.Warning("AN1434", $"`{name}` is a member of the static class `{owner.Name}`, static already: `static` is not written there", source, span);
+            Diagnostics.Fix("Take out `static`", new TextSpan(start + word.Index, word.Length), "");
+        }
+
         public H.HirAssembly Bind(Dictionary<string, long> timings)
         {
             var watch = Stopwatch.StartNew();
@@ -1791,6 +1808,7 @@ namespace Antril.Binding
                 DeclareConstant(owner, field, type, scope);
                 return;
             }
+            StaticNotWritten(owner, field.Modifiers, field.Name, field.Span.Start, field.Type.Span.Start, source);
             bool isFixed = (field.Modifiers & Modifiers.Fixed) != 0;
             bool isStaticField = owner.IsModule || (field.Modifiers & Modifiers.Static) != 0 || owner.IsStatic;
             if (owner.InPlace is { } before && !isStaticField)
@@ -2019,6 +2037,7 @@ namespace Antril.Binding
                     parameters = ([receiverType, .. parameters.Types], [receiverName, .. parameters.Names], parameters.Variadic);
                 }
             }
+            StaticNotWritten(owner, function.Modifiers, function.Name, function.Span.Start, function.NameSpan.Start, source);
             bool isExtern = (function.Modifiers & Modifiers.Extern) != 0;
             var import = AttributeNamed(function.Attributes, "Import");
             var export = AttributeNamed(function.Attributes, "Export");
@@ -2410,6 +2429,7 @@ namespace Antril.Binding
                 Error("AN1044", $"`{property.Name}` needs a `get`", source, property.NameSpan);
                 return;
             }
+            StaticNotWritten(owner, property.Modifiers, property.Name, property.Span.Start, property.Type.Span.Start, source);
             bool isStatic = owner.IsModule || owner.IsStatic || (property.Modifiers & Modifiers.Static) != 0;
             bool isVirtual = (property.Modifiers & (Modifiers.Virtual | Modifiers.Override)) != 0;
             if (isVirtual && (!owner.IsClass || isStatic))
