@@ -207,7 +207,7 @@ public sealed class ServicesTests : CheckedTest
         var listing = antril.Listing(catalog, "System.IO");
         Check("a namespace listing", listing.Contains("public static class File") && listing.Contains("public enum FileMode"), listing);
         var decompiled = antril.Decompile(catalog.Find("System.Collections.List")!);
-        Check("List decompiled: sections, loops, lambdas' types", decompiled.Contains("\t\tpublic:\n") && decompiled.Contains("loop (i32 i = 0..count)") && decompiled.Contains("Where(func<T> : bool match) : List<T>"),
+        Check("List decompiled: sections, loops, lambdas' types", decompiled.Contains("\t\tpublic:\n") && decompiled.Contains("loop (i32 i = 0..count)") && decompiled.Contains("Where(func<T> : bool predicate) : List<T>"),
             decompiled[..Math.Min(400, decompiled.Length)]);
         Check("decompiled bodies keep the sugar (`a + b`, `list[i]`)", antril.Decompile(catalog.Find("System.Exception")!) is var ex && !ex.Contains("Concat("), ex);
 
