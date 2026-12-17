@@ -31,6 +31,8 @@ namespace Antril.Pack
         private readonly Dictionary<string, AntrilWorkspace> workspaces = new(StringComparer.Ordinal);
         private readonly Dictionary<string, AntrilAnalysis> analyses = new(StringComparer.Ordinal);
         private readonly Dictionary<string, AntrilWorkspace> analysisWorkspace = new(StringComparer.Ordinal);
+        /// <summary>The file each analysed document is (what a definition's place names).</summary>
+        private readonly Dictionary<string, string> analysisPath = new(StringComparer.Ordinal);
         /// <summary>The views an analysis was made with (its document's positions are a view's when it is one).</summary>
         private readonly Dictionary<string, (AntrilViews Views, string? View)> analysisViews = new(StringComparer.Ordinal);
         private AntrilWorkspace? lastWorkspace;
@@ -63,13 +65,17 @@ namespace Antril.Pack
             "source" => Source(parameters),
             "catalog" => Catalog(parameters),
             "tokens" => Highlighter.Tokens(parameters["text"]?.GetValue<string>() ?? ""),
+            "format" => new JsonObject { ["text"] = Formatter.Format(parameters["text"]?.GetValue<string>() ?? "") },
             "lsp.analyze" => Analyze(parameters),
             "lsp.close" => Close(parameters),
             "lsp.reset" => Reset(),
             "lsp.completion" => At(parameters, Completion),
             "lsp.hover" => At(parameters, Hover),
             "lsp.definition" => At(parameters, Definition),
+            "lsp.references" => At(parameters, References),
             "lsp.signatures" => At(parameters, Signatures),
+            "lsp.folding" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Folding(a.Text) : new JsonArray(),
+            "lsp.hints" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Hints(a) : new JsonArray(),
             "lsp.symbols" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? Symbols(a.Outline) : new JsonArray(),
             "lsp.tokens" => AnalysisOf(parameters) is { } a && !IsView(parameters) ? SemanticTokens(a) : new JsonObject { ["data"] = new JsonArray() },
             "lsp.workspaceSymbols" => WorkspaceSymbols(parameters["query"]?.GetValue<string>() ?? ""),
@@ -323,6 +329,7 @@ namespace Antril.Pack
             var analysis = ws.Analyze(new SourceText(parameters["text"]!.GetValue<string>(), path), others);
             analyses[uri] = analysis;
             analysisWorkspace[uri] = ws;
+            analysisPath[uri] = path;
             var diagnostics = new JsonArray();
             foreach (var problem in analysis.Problems)
             {
@@ -449,6 +456,7 @@ namespace Antril.Pack
             string uri = parameters["uri"]!.GetValue<string>();
             analyses.Remove(uri);
             analysisWorkspace.Remove(uri);
+            analysisPath.Remove(uri);
             analysisViews.Remove(uri);
             return null;
         }
@@ -458,6 +466,7 @@ namespace Antril.Pack
             workspaces.Clear();
             analyses.Clear();
             analysisWorkspace.Clear();
+            analysisPath.Clear();
             analysisViews.Clear();
             lastWorkspace = null;
             return null;
@@ -554,6 +563,73 @@ namespace Antril.Pack
 
         private HirCatalog? AnyCatalog() => analyses.Values.FirstOrDefault()?.Catalog
             ?? (lastWorkspace is { } ws ? HirCatalog.Create(ws.References) : null);
+
+        /// <summary>
+        /// Every place the symbol at <paramref name="offset"/> is named in the documents analysed with the same workspace:
+        /// <c>{name, renamable, places: [{uri, line, character, length}]}</c>, its declaration among them. A name is the
+        /// symbol's when it is declared where the symbol is (an overload is its own symbol). Renamable: the symbol is
+        /// declared in the program's own source, not in a library. Documents with views are left out (their positions are
+        /// the view's).
+        /// </summary>
+        private JsonNode? References(AntrilAnalysis analysis, AntrilWorkspace ws, int offset)
+        {
+            if (analysis.SymbolAt(offset) is not { } symbol || ws.Service.Definition(analysis, offset) is not { } target)
+                return null;
+            var places = new JsonArray();
+            foreach (var (uri, other) in analyses.OrderBy(a => a.Key, StringComparer.Ordinal))
+            {
+                if (analysisWorkspace.GetValueOrDefault(uri) != ws || analysisViews.ContainsKey(uri))
+                    continue;
+                var found = new SortedDictionary<int, int>();
+                foreach (var token in other.Tokens)
+                {
+                    // The same place and the same symbol: a parameter's place is its function's name, so both are compared.
+                    if (ws.Service.Definition(other, token.Offset) == target && other.SymbolAt(token.Offset) is { } same
+                        && same.Kind == symbol.Kind && same.Name == symbol.Name)
+                        found[token.Offset] = token.Length;
+                }
+                // The declaration, when it is in this document (a local's name where it is declared means nothing else).
+                if (analysisPath.TryGetValue(uri, out var path) && string.Equals(Path.GetFullPath(path), Path.GetFullPath(target.File), StringComparison.OrdinalIgnoreCase)
+                    && Offset(other.Text, target.Line - 1, target.Column - 1) is int declared)
+                {
+                    // A parameter's place is its function's name: its own name is in the parentheses after it.
+                    if (symbol.Kind == Larva.Hir.Services.SymbolKind.Parameter)
+                        declared = ParameterName(other.Text, declared, symbol.Name);
+                    if (declared >= 0 && other.Text.AsSpan(declared).StartsWith(symbol.Name, StringComparison.Ordinal))
+                        found.TryAdd(declared, symbol.Name.Length);
+                }
+                foreach (var (at, length) in found)
+                {
+                    var (line, character) = Position(other.Text, at);
+                    places.Add(new JsonObject { ["uri"] = uri, ["line"] = line, ["character"] = character, ["length"] = length });
+                }
+            }
+            var type = symbol.Member?.Type ?? symbol.CatalogType;
+            bool own = symbol.Declared is not null || type is { Assembly.Index: 0 };
+            return new JsonObject { ["name"] = symbol.Name, ["renamable"] = own, ["places"] = places };
+        }
+
+        /// <summary>Where <paramref name="name"/> is written as a whole word in the parameter list after <paramref name="function"/>, or -1.</summary>
+        private static int ParameterName(string text, int function, string name)
+        {
+            int open = text.IndexOf('(', function);
+            if (open < 0)
+                return -1;
+            int depth = 0;
+            for (int i = open; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '(')
+                    depth++;
+                else if (c == ')' && --depth == 0)
+                    return -1;
+                else if (text.AsSpan(i).StartsWith(name, StringComparison.Ordinal) && !IsWord(text, i - 1) && !IsWord(text, i + name.Length))
+                    return i;
+            }
+            return -1;
+
+            static bool IsWord(string text, int at) => at >= 0 && at < text.Length && (char.IsLetterOrDigit(text[at]) || text[at] == '_');
+        }
 
         private static int Offset(string text, int line, int character)
         {
@@ -761,6 +837,126 @@ namespace Antril.Pack
                 signatures.Add((JsonNode)entry);
             }
             return new JsonObject { ["signatures"] = signatures, ["activeSignature"] = help.ActiveSignature, ["activeParameter"] = help.ActiveParameter };
+        }
+
+        /// <summary>
+        /// The places a block can be folded: each pair of braces on different lines (to the line before its <c>}</c>, which
+        /// stays in sight), and each run of imports.
+        /// </summary>
+        private static JsonArray Folding(string text)
+        {
+            var ranges = new JsonArray();
+            var tokens = Lexer.Tokenize(new SourceText(text, "folding.ant"), new DiagnosticBag());
+            var lines = LineStarts(text);
+            var open = new Stack<int>();
+            int importsFrom = -1, importsTo = -1;
+            foreach (var token in tokens)
+            {
+                int line = LineOf(lines, token.Span.Start);
+                if (token.Kind == TokenKind.OpenBrace)
+                    open.Push(line);
+                else if (token.Kind == TokenKind.CloseBrace && open.Count > 0 && open.Pop() is int from && line - 1 > from)
+                    ranges.Add((JsonNode)new JsonObject { ["startLine"] = from, ["endLine"] = line - 1 });
+                if (token.Kind == TokenKind.Import)
+                {
+                    if (importsFrom < 0)
+                        importsFrom = line;
+                    importsTo = line;
+                }
+                else if (importsFrom >= 0 && token.Kind is not (TokenKind.Identifier or TokenKind.Dot or TokenKind.Semicolon))
+                {
+                    if (importsTo > importsFrom)
+                        ranges.Add((JsonNode)new JsonObject { ["startLine"] = importsFrom, ["endLine"] = importsTo, ["kind"] = "imports" });
+                    importsFrom = -1;
+                }
+            }
+            return ranges;
+        }
+
+        /// <summary>
+        /// The names of the parameters literal arguments are given to (<c>Resize(/*width:*/ 640, /*height:*/ 480)</c>): a
+        /// name or a variable already says what it is, a literal does not. Not for a method of one parameter (its name says
+        /// that) nor for the values of a <c>params</c> array.
+        /// </summary>
+        private static JsonArray Hints(AntrilAnalysis analysis)
+        {
+            var hints = new JsonArray();
+            string text = analysis.Text;
+            var tokens = Lexer.Tokenize(new SourceText(text, "hints.ant"), new DiagnosticBag());
+            for (int i = 0; i + 1 < tokens.Count; i++)
+            {
+                if (tokens[i].Kind != TokenKind.Identifier || tokens[i + 1].Kind != TokenKind.OpenParen
+                    || analysis.SymbolAt(tokens[i].Span.Start) is not { } symbol)
+                    continue;
+                // The arguments: their first and last tokens, split at the commas of this call's own parentheses.
+                var arguments = new List<(int First, int Last)>();
+                int depth = 0, first = i + 2;
+                for (int j = i + 1; j < tokens.Count; j++)
+                {
+                    var kind = tokens[j].Kind;
+                    if (kind is TokenKind.OpenParen or TokenKind.OpenBracket or TokenKind.OpenBrace or TokenKind.InterpolationStart)
+                        depth++;
+                    else if (kind is TokenKind.CloseParen or TokenKind.CloseBracket or TokenKind.CloseBrace or TokenKind.InterpolationEnd)
+                        depth--;
+                    if (depth != 0 && !(depth == 1 && kind == TokenKind.Comma))
+                        continue;
+                    if (j > first)
+                        arguments.Add((first, j - 1));
+                    first = j + 1;
+                    if (depth == 0)
+                        break;
+                }
+                IReadOnlyList<Parameter>? parameters = null;
+                if (symbol.Member is { Method: not null } member)
+                {
+                    var own = member.Parameters.ToList();
+                    // A method of an extension block takes its receiver first.
+                    if (member.Type.IsExtension && !member.Type.IsStatic && own.Count > 0)
+                        own.RemoveAt(0);
+                    parameters = own;
+                }
+                else if (i > 0 && tokens[i - 1].Kind == TokenKind.New && symbol.CatalogType is { } type
+                    && type.Members(inherited: false).Where(m => m.Member.Kind == CatalogMemberKind.Constructor && m.Parameters.Length == arguments.Count).ToList() is [var constructor])
+                    parameters = constructor.Parameters; // `new T(…)`: the one constructor that takes as many arguments
+                if (parameters is null || parameters.Count < 2)
+                    continue;
+                for (int a = 0; a < arguments.Count && a < parameters.Count; a++)
+                {
+                    if ((parameters[a].Flags & ParameterFlags.Params) != 0)
+                        break;
+                    if (!IsLiteral(tokens, arguments[a].First, arguments[a].Last))
+                        continue;
+                    var (line, character) = Position(text, tokens[arguments[a].First].Span.Start);
+                    hints.Add((JsonNode)new JsonObject
+                    {
+                        ["line"] = line, ["character"] = character, ["label"] = parameters[a].Name + ":", ["kind"] = 2, ["paddingRight"] = true,
+                    });
+                }
+            }
+            return hints;
+
+            static bool IsLiteral(List<Token> tokens, int first, int last)
+            {
+                if (first == last)
+                    return tokens[first].Kind is TokenKind.Integer or TokenKind.Float or TokenKind.String or TokenKind.Char or TokenKind.True or TokenKind.False or TokenKind.Null;
+                return last == first + 1 && tokens[first].Kind == TokenKind.Minus && tokens[last].Kind is TokenKind.Integer or TokenKind.Float
+                    || tokens[first].Kind == TokenKind.InterpolationStart && tokens[last].Kind == TokenKind.InterpolationEnd;
+            }
+        }
+
+        private static int[] LineStarts(string text)
+        {
+            var starts = new List<int> { 0 };
+            for (int i = 0; i < text.Length; i++)
+                if (text[i] == '\n')
+                    starts.Add(i + 1);
+            return [.. starts];
+        }
+
+        private static int LineOf(int[] starts, int offset)
+        {
+            int found = Array.BinarySearch(starts, offset);
+            return found >= 0 ? found : ~found - 1;
         }
 
         private static int SymbolKind(CompletionKind kind) => kind switch

@@ -293,6 +293,20 @@ public sealed class LanguageProtocolTests : CheckedTest
             && links.All(l => l!["type"] is not null && l["assembly"] is not null && l["offset"]!.GetValue<int>() + l["length"]!.GetValue<int>() <= decompiled.Length));
         Check("definition of nothing: none", At("lsp.definition", uri, text, "\n\n") is null);
 
+        // References: every place a name means the symbol, its declaration too; the program's own symbols are renamable.
+        string Places(JsonNode? found) => found?["places"] is JsonArray places
+            ? string.Join(" ", places.Select(p => $"{p!["line"]}:{p["character"]}+{p["length"]}")) : "none";
+        var field = At("lsp.references", uri, text, "Sum() : i32 => ");
+        Check("references of a field: declared, and each use (in the constructor and both methods)",
+            Places(field) == "6:8+1 8:24+1 10:19+1 11:50+1" && field!["renamable"]!.GetValue<bool>() && field["name"]!.GetValue<string>() == "X", field?.ToJsonString() ?? "none");
+        var local = At("lsp.references", uri, text, "Console.WriteLine(");
+        Check("references of a local: its declaration and its uses", Places(local) == "18:10+1 19:22+1 20:14+1", local?.ToJsonString() ?? "none");
+        var outside = At("lsp.references", uri, text, "Console.Write");
+        Check("a library's member: its uses here, and not renamable", outside?["renamable"]?.GetValue<bool>() == false && Places(outside) == "19:12+9", outside?.ToJsonString() ?? "none");
+        var parameter = At("lsp.references", uri, text, "Scaled(i32 by, i32 over) : Point => new Point(X * ");
+        Check("references of a parameter: its declaration and uses, not its function's name nor the other parameters", Places(parameter) == "11:15+2 11:54+2 11:69+2", parameter?.ToJsonString() ?? "none");
+        Check("references of nothing: none", At("lsp.references", uri, text, "\n\n") is null);
+
         var signatures = At("lsp.signatures", uri, text, "p.Scaled(2, ");
         var signature = (signatures?["signatures"] as JsonArray)?.FirstOrDefault();
         Check("signatures inside a call: the function, its parameters and the one being written", signature?["label"]?.GetValue<string>().Contains("Scaled(i32 by, i32 over)") == true
@@ -305,6 +319,10 @@ public sealed class LanguageProtocolTests : CheckedTest
         var names = symbols.Select(s => s!["name"]!.GetValue<string>()).ToList();
         Check("symbols: the document's outline, members under their type", names.Contains("Point") && names.Contains("Color") && names.Contains("Main") && point!["kind"]!.GetValue<int>() == 5
             && (point["children"] as JsonArray)!.Select(c => c!["name"]!.GetValue<string>()).Contains("Sum") && point["range"]!["start"]!["line"]!.GetValue<int>() == 3, symbols.ToJsonString());
+        var folds = string.Join(" ", ((JsonArray)Ask("lsp.folding", new JsonObject { ["uri"] = uri })!).Select(f => $"{f!["startLine"]}-{f["endLine"]}{(f["kind"] is { } k ? ":" + k : "")}"));
+        Check("folding: each pair of braces on different lines, to the line before its `}`", folds == "4-11 17-22", folds);
+        var hints = string.Join(" ", ((JsonArray)Ask("lsp.hints", new JsonObject { ["uri"] = uri })!).Select(h => $"{h!["line"]}:{h["character"]}{h["label"]}"));
+        Check("hints: the parameters' names before literal arguments", hints == "18:24x: 18:27y: 20:23by: 20:26over:", hints);
         Check("symbols of a document never analyzed: none", ((JsonArray)Ask("lsp.symbols", new JsonObject { ["uri"] = "file:///other.ant" })!).Count == 0);
 
         var data = (Ask("lsp.tokens", new JsonObject { ["uri"] = uri })!["data"] as JsonArray)!.Select(n => n!.GetValue<int>()).ToList();
