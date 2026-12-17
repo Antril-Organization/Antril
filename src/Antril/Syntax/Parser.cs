@@ -1687,6 +1687,29 @@ namespace Antril.Syntax
                         ? "Antril has no `while`: a loop while a condition holds is `loop (condition) { … }`"
                         : "Antril has no `foreach`: a loop over items is `loop (T item in items) { … }`", Current.Span);
                     return ParseLoop(start);
+                // Statements kept for after 0.9.5 (D10): said, and their body read (its code is checked as any other).
+                case TokenKind.Identifier when Current.Value != Lexer.EscapedName && (Current.Text is "lock" or "using" && Peek(1).Kind == TokenKind.OpenParen
+                    || Current.Text == "defer" && Peek(1).Kind is TokenKind.OpenBrace or TokenKind.Identifier):
+                {
+                    string word = Current.Text;
+                    var at = Current.Span;
+                    diagnostics.RemoveAll(d => d.Code == "AN0045" && d.Source == source && d.Span.Start == at.Start); // the statement is said instead
+                    Error("AN0046", $"`{word}` comes in a later version of Antril"
+                        + (word == "defer" ? "" : $" (a function named `{word}` is called `@{word}(…)`)"), Current.Span);
+                    Next();
+                    if (At(TokenKind.OpenParen))
+                    {
+                        int depth = 0;
+                        do
+                        {
+                            if (At(TokenKind.OpenParen)) depth++;
+                            else if (At(TokenKind.CloseParen)) depth--;
+                            Next();
+                        }
+                        while (depth > 0 && !At(TokenKind.EndOfFile));
+                    }
+                    return ParseStatement();
+                }
                 case TokenKind.Identifier when Current.Text == "for" && Peek(1).Kind == TokenKind.OpenParen:
                 {
                     Error("AN0044", "Antril has no `for`: a counted loop is `loop (i32 i = 0..n) { … }`, a loop over items `loop (T item in items) { … }`", Current.Span);
