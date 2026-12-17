@@ -1645,7 +1645,7 @@ namespace Antril.Binding
         }
 
         /// <summary>
-        /// <c>x!</c>: the value of a nullable <c>x</c>, a <c>T</c> from a <c>T?</c>; a <c>System.NullError</c> when it is null.
+        /// <c>x!</c>: the value of a nullable <c>x</c>, a <c>T</c> from a <c>T?</c>; a <c>System.NullException</c> when it is null.
         /// A value that is never null is itself.
         /// </summary>
         private H.Expr NotNull(UnaryExpr unary, H.HirType? expected)
@@ -1658,7 +1658,7 @@ namespace Antril.Binding
         {
             if (IsError(operand.Type) || operand.Type is not H.NullableType { Inner: var inner })
                 return operand;
-            if (binder.Types.GetValueOrDefault("System.NullError") is not { IsClass: true } error || binder.StringType is not { } text
+            if (binder.Types.GetValueOrDefault("System.NullException") is not { IsClass: true } error || binder.StringType is not { } text
                 || error.Constructors.FirstOrDefault(c => c.Parameters.Length == 1 && c.Parameters[0] == text) is not { } constructor)
                 return Convert(operand, inner, span, explicitly: true);
             int held = Declare($"$notnull{locals.Count}", operand.Type, default);
@@ -4879,10 +4879,10 @@ namespace Antril.Binding
             return missing is not null && guarded ? null : missing; // a guarded arm may cover what is left: the run time says
         }
 
-        /// <summary>`throw new InvalidOperationError("…")` as an expression of <paramref name="type"/> (the core library's error type; null without it).</summary>
+        /// <summary>`throw new InvalidOperationException("…")` as an expression of <paramref name="type"/> (the core library's error type; null without it).</summary>
         private H.Expr? NoArmMatched(H.HirType type, TextSpan span)
         {
-            if (binder.Types.GetValueOrDefault("System.InvalidOperationError") is not { IsClass: true } error || binder.StringType is not { } text
+            if (binder.Types.GetValueOrDefault("System.InvalidOperationException") is not { IsClass: true } error || binder.StringType is not { } text
                 || error.Constructors.FirstOrDefault(c => c.Parameters.Length == 1 && c.Parameters[0] == text) is not { } constructor)
                 return null;
             var (line, _) = source.LineColumn(span.Start);

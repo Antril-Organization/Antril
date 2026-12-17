@@ -383,12 +383,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 i32 r = 0;
                 List<i32> list = new List<i32>();
                 try { list.At(10); }
-                catch (IndexError e) { r += 1; }
+                catch (IndexException e) { r += 1; }
                 Dictionary<str, i32> map = new Dictionary<str, i32>();
                 try { map.Get("none"); }
-                catch (KeyNotFoundError) { r += 10; }
+                catch (KeyNotFoundException) { r += 10; }
                 try { Number.Parse("x1"); }
-                catch (FormatError e) { r += e.Message.Length * 100; }
+                catch (FormatException e) { r += e.Message.Length * 100; }
                 return r;
             }
 
@@ -964,7 +964,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 r += rd.ReadFloat64() == 2.5 && rd.ReadFloat32() == (f32)0.75 ? 100 : 0;
                 r += rd.ReadString() == "año €" && rd.ReadUInt16() == 513 ? 1000 : 0;
                 bool ended = false;
-                try { rd.ReadByte(); } catch (EndOfStreamError e) { ended = true; }
+                try { rd.ReadByte(); } catch (EndOfStreamException e) { ended = true; }
                 r += ended ? 10000 : 0;
                 StreamReader lines = new StreamReader(new MemoryStream(Encoding.UTF8.GetBytes("uno\r\ndos\n\ntres")), 16);
                 i32 count = 0;
@@ -1121,7 +1121,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 r += (Int256.TryParse("-57896044618658097711785492504343953926634992332820282019728792003956564819968") ?? 0i256) == Int256.MinValue ? 8192 : 0;
                 r += UInt256.TryParse("115792089237316195423570985008687907853269984665640564039457584007913129639936") == null ? 16384 : 0;
                 r += (UInt256.TryParse("115792089237316195423570985008687907853269984665640564039457584007913129639935") ?? 0u256) == UInt256.MaxValue ? 32768 : 0;
-                try { Int32.Parse("4294967297"); } catch (FormatError e) { r += 65536; }
+                try { Int32.Parse("4294967297"); } catch (FormatException e) { r += 65536; }
                 return r;
             }
 
@@ -1348,7 +1348,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             public async Broken() : Task<i32>
             {
                 await Task.Yield();
-                throw new InvalidOperationError("no");
+                throw new InvalidOperationException("no");
             }
 
             public async Rescue() : Task<i32>
@@ -1357,7 +1357,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     return await Broken();
                 }
-                catch (InvalidOperationError e)
+                catch (InvalidOperationException e)
                 {
                     return 7;
                 }
@@ -1431,13 +1431,13 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             {
                 i32 big = 2147483647;
                 i32 r = 0;
-                try { i32 v = checked(big + 1); } catch (OverflowError e) { r += 1; }
-                try { i64 v = checked((i64)9223372036854775807 * 2); } catch (OverflowError e) { r += 10; }
+                try { i32 v = checked(big + 1); } catch (OverflowException e) { r += 1; }
+                try { i64 v = checked((i64)9223372036854775807 * 2); } catch (OverflowException e) { r += 10; }
                 i32 wide = 300;
-                try { u8 v = checked((u8)wide); } catch (OverflowError e) { r += 100; }
-                try { checked { big++; } } catch (OverflowError e) { r += 1000; }
+                try { u8 v = checked((u8)wide); } catch (OverflowException e) { r += 100; }
+                try { checked { big++; } } catch (OverflowException e) { r += 1000; }
                 i32 smallest = -2147483647 - 1;
-                try { i32 v = checked(-smallest); } catch (OverflowError e) { r += 10000; }
+                try { i32 v = checked(-smallest); } catch (OverflowException e) { r += 10000; }
                 i32 w = unchecked(big + 1);
                 r += w == smallest ? 100000 : 0;
                 i32 fits = checked(46340 * 46340);
@@ -1594,7 +1594,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 i32 r = text == "12340" && numbers[1] == 1 && numbers[0] == 5 ? 1 : 0;
                 r += inner.Length == 2 && Spans.Sum(view) == 46 && Spans.IndexOf(view, 40) == 3 ? 10 : 0;
                 bool caught = false;
-                try { i32 bad = view[4]; } catch (IndexError e) { caught = true; }
+                try { i32 bad = view[4]; } catch (IndexException e) { caught = true; }
                 r += caught ? 100 : 0;
                 List<i32> list = new List<i32>();
                 list.Add(7);
@@ -1661,7 +1661,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 r += DateTime.FromUnixTimeSeconds(1714521600) == new DateTime(2024, 5, 1, 0, 0, 0, DateTimeKind.Utc) && new DateTime(1970, 1, 2, 0, 0, 0, DateTimeKind.Utc).ToUnixTimeSeconds() == 86400 ? 10000 : 0;
                 DateTime d = new DateTime(2024, 5, 1, 13, 45, 30, 123) + TimeSpan.FromDays(1);
                 r += d.Day == 2 && d.Hour == 13 && d.Minute == 45 && d.Second == 30 && d.Millisecond == 123 && d.TimeOfDay == new TimeSpan(0, 13, 45, 30, 123) ? 100000 : 0;
-                try { DateTime bad = new DateTime(2023, 2, 29); } catch (ArgumentOutOfRangeError e) { r += 1000000; }
+                try { DateTime bad = new DateTime(2023, 2, 29); } catch (ArgumentOutOfRangeException e) { r += 1000000; }
                 return r;
             }
 
@@ -1810,8 +1810,8 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                     taken++;
                 r += taken == 50 && words.IsEmpty ? 1000 : 0;
                 bool failed = false;
-                try { Parallel.For(0, 100, i => { if (i == 37) throw new InvalidOperationError("thirty-seven"); }); }
-                catch (InvalidOperationError e) { failed = e.Message == "thirty-seven"; }
+                try { Parallel.For(0, 100, i => { if (i == 37) throw new InvalidOperationException("thirty-seven"); }); }
+                catch (InvalidOperationException e) { failed = e.Message == "thirty-seven"; }
                 return r + (failed ? 10000 : 0);
             }
 
@@ -1835,8 +1835,8 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 r += inner.Load() == 100 ? 10 : 0;
                 // An error thrown in a nested loop comes back through both.
                 bool failed = false;
-                try { Parallel.For(0, 8, i => { Parallel.For(0, 8, j => { if (i == 3 && j == 5) throw new InvalidOperationError("three-five"); }); }); }
-                catch (InvalidOperationError e) { failed = e.Message == "three-five"; }
+                try { Parallel.For(0, 8, i => { Parallel.For(0, 8, j => { if (i == 3 && j == 5) throw new InvalidOperationException("three-five"); }); }); }
+                catch (InvalidOperationException e) { failed = e.Message == "three-five"; }
                 return r + (failed ? 100 : 0);
             }
 
@@ -1894,8 +1894,8 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 r += count.Load() == 10 ? 100 : 0;
                 Task<i32> nested = Task.Run<i32>(() => Task.Run<i32>(() => 7).Result + 1);
                 r += nested.Result == 8 ? 1000 : 0;
-                Task failing = Task.Run(() => { throw new InvalidOperationError("no"); });
-                try { failing.Wait(); } catch (InvalidOperationError e) { r += failing.IsFaulted ? 10000 : 0; }
+                Task failing = Task.Run(() => { throw new InvalidOperationException("no"); });
+                try { failing.Wait(); } catch (InvalidOperationException e) { r += failing.IsFaulted ? 10000 : 0; }
                 return r;
             }
 
@@ -2985,7 +2985,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     JsonValue.Parse("[1, 2");
                 }
-                catch (FormatError e)
+                catch (FormatException e)
                 {
                     failed = true;
                 }
@@ -3029,15 +3029,15 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             {
                 i32 r = 0;
                 ReactFragile f = new ReactFragile();
-                effect { ReactFragile.Runs++; if (f.fail) throw new InvalidOperationError("effect"); ReactFragile.Seen = f.count; }
+                effect { ReactFragile.Runs++; if (f.fail) throw new InvalidOperationException("effect"); ReactFragile.Seen = f.count; }
                 bool caught = false;
-                try { f.fail = true; } catch (InvalidOperationError e) { caught = true; }
+                try { f.fail = true; } catch (InvalidOperationException e) { caught = true; }
                 r += caught && ReactFragile.Runs == 2 && System.Reactive.Reactive.Current == null ? 1 : 0;
                 f.fail = false;
                 f.count = 2;
                 r += ReactFragile.Runs == 4 && ReactFragile.Seen == 2 ? 10 : 0;
                 caught = false;
-                try { System.Reactive.Reactive.Batch(() => { f.count = 3; throw new InvalidOperationError("batch"); }); } catch (InvalidOperationError e) { caught = true; }
+                try { System.Reactive.Reactive.Batch(() => { f.count = 3; throw new InvalidOperationException("batch"); }); } catch (InvalidOperationException e) { caught = true; }
                 r += caught && ReactFragile.Runs == 5 && ReactFragile.Seen == 3 ? 100 : 0;
                 f.count = 4;
                 r += ReactFragile.Runs == 6 && ReactFragile.Seen == 4 ? 1000 : 0;
@@ -3101,7 +3101,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     System.Diagnostics.Process.Start("no-such-program-xyz", "");
                 }
-                catch (IOError e)
+                catch (IOException e)
                 {
                     failed = true;
                 }
@@ -3157,7 +3157,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     System.IO.File.Move(root + "/a/1.txt", root + "/a/2.txt");
                 }
-                catch (IOError e)
+                catch (IOException e)
                 {
                     refused = true;
                 }
@@ -3335,7 +3335,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     JsonValue.Parse(text);
                 }
-                catch (FormatError e)
+                catch (FormatException e)
                 {
                     return true;
                 }
@@ -3358,7 +3358,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     JsonValue.Of(Float64.PositiveInfinity).ToString();
                 }
-                catch (FormatError e)
+                catch (FormatException e)
                 {
                     failed = true;
                 }
@@ -3367,7 +3367,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     JsonValue.NewArray().Add(JsonValue.Of(Float64.NaN)).ToString();
                 }
-                catch (FormatError e)
+                catch (FormatException e)
                 {
                     nanFailed = true;
                 }
@@ -3390,7 +3390,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     new Regex(pattern);
                 }
-                catch (ArgumentError e)
+                catch (ArgumentException e)
                 {
                     return true;
                 }
@@ -3449,7 +3449,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                     else
                         Math.Log(x, 10);
                 }
-                catch (ArgumentError e)
+                catch (ArgumentException e)
                 {
                     return true;
                 }
@@ -3462,7 +3462,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     System.Net.HttpClient.Get(url);
                 }
-                catch (ArgumentError e)
+                catch (ArgumentException e)
                 {
                     return true;
                 }
@@ -3478,7 +3478,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 {
                     Math.Log(8, 1);
                 }
-                catch (ArgumentError e)
+                catch (ArgumentException e)
                 {
                     baseRejected = true;
                 }
@@ -3604,16 +3604,16 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
 
             public UnseekableStreams() : i32
             {
-                // The console, a pipe and a socket cannot seek: CanSeek is false and Seek / Position throw IOError (a
+                // The console, a pipe and a socket cannot seek: CanSeek is false and Seek / Position throw IOException (a
                 // BufferedStream over them says the same and still reads).
                 i32 r = 0;
                 Stream input = Console.OpenStandardInput();
                 r += !input.CanSeek ? 1 : 0;
                 bool threw = false;
-                try { input.Seek(0, SeekOrigin.Begin); } catch (IOError e) { threw = true; }
+                try { input.Seek(0, SeekOrigin.Begin); } catch (IOException e) { threw = true; }
                 r += threw ? 10 : 0;
                 threw = false;
-                try { input.Position = 1; } catch (IOError e) { threw = true; }
+                try { input.Position = 1; } catch (IOException e) { threw = true; }
                 r += threw ? 100 : 0;
                 System.Net.TcpListener listener = new System.Net.TcpListener(0);
                 i32 port = listener.Port;
@@ -3628,12 +3628,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 System.Net.NetworkStream net = client.Stream;
                 r += !net.CanSeek && net.CanRead && net.CanWrite ? 1000 : 0;
                 threw = false;
-                try { net.Seek(0, SeekOrigin.Current); } catch (IOError e) { threw = true; }
+                try { net.Seek(0, SeekOrigin.Current); } catch (IOException e) { threw = true; }
                 r += threw ? 10000 : 0;
                 BufferedStream buffered = new BufferedStream(net, 2);
                 r += !buffered.CanSeek ? 100000 : 0;
                 threw = false;
-                try { buffered.Seek(0, SeekOrigin.Begin); } catch (IOError e) { threw = true; }
+                try { buffered.Seek(0, SeekOrigin.Begin); } catch (IOException e) { threw = true; }
                 r += threw ? 1000000 : 0;
                 u8[] bytes = new u8[16];
                 i32 total = 0;
@@ -4090,7 +4090,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("MapIterate", 63, "`loop (KeyValuePair<K, V> pair in map)`"),
         ("Sets", 132, "HashSet<str>"),
         ("Splitting", 114, "Split"),
-        ("Errors", 1611, "IndexError, KeyNotFoundError, FormatError and its message"),
+        ("Errors", 1611, "IndexException, KeyNotFoundException, FormatException and its message"),
         ("Generic", 47, "a generic function constrained by IComparable<T> (on i32 and str)"),
         ("StringLoop", 3, "`loop (u16 c in text)`"),
         ("ToStrings", 52, "`+` calls ToString() (overridden, and a primitive's)"),
@@ -4130,13 +4130,13 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("Functional", 755531115, "List: Where, Select, Any, All, CountWhere, Aggregate, First, RemoveAll"),
         ("SortBy", 3251111, "List.Sort and Array.Sort with a comparison, Array.ForEach, FindIndex"),
         ("Nullables", 207511123, "nullable values: TryParse, `??`, `== null`, HasValue, Value, `is T v`"),
-        ("ParseLimits", 131071, "integer Parse/TryParse at the limits: MinValue and MaxValue of i32, i64, i128, u128, i256, u256 parse, one past them is null, Int32.Parse throws a FormatError"),
+        ("ParseLimits", 131071, "integer Parse/TryParse at the limits: MinValue and MaxValue of i32, i64, i128, u128, i256, u256 parse, one past them is null, Int32.Parse throws a FormatException"),
         ("FloatText", 1111111, "Float64.ToString is the shortest text that reads back (0.1 + 0.2, 1/3, 1e+20, 1.5e-07, -0), through StringWriter too; `inf`, `-inf` and `nan` are written by every float and every format, and Parse/TryParse of f16/f32 (through Float64)/f64/f128/f256 read them and `Infinity`/`NaN`"),
-        ("JsonStrict", 111111, "JsonValue: writing inf or nan is a FormatError; numbers keep every digit; `01`, `1.`, `1e`, `-`, `.5`, `+1` are rejected by the JSON grammar; nesting past 256 is a FormatError (100,000 `[` does not overflow the stack), 512 is read; a lone `\\u` surrogate becomes U+FFFD and consumes only its own escape"),
+        ("JsonStrict", 111111, "JsonValue: writing inf or nan is a FormatException; numbers keep every digit; `01`, `1.`, `1e`, `-`, `.5`, `+1` are rejected by the JSON grammar; nesting past 256 is a FormatException (100,000 `[` does not overflow the stack), 512 is read; a lone `\\u` surrogate becomes U+FFFD and consumes only its own escape"),
         ("RegexEscapes", 11111, "Regex: `\\1`, `\\x41`, `\\u0041`, `\\p` (in a class too) are ArgumentErrors; escaped punctuation and `\\n \\t` stay; `\\b` and `\\B` are word boundaries (Match, IsMatch, Matches, Replace)"),
         ("FloatOrder", 11111, "CompareTo of f16/f32/f64/f128/f256 is a total order (nan above everything, equal to itself; -0 == +0), so Array.Sort and Lists.Sort order arrays with nans"),
-        ("LogIntegers", 111, "Math.Log10/Log2/Log(x, base) of an integer below 1 (or in an integer base below 2) is an ArgumentError; of floats, -inf and nan as before"),
-        ("HttpUrls", 1111, "HttpClient.Get: a scheme other than http and https is an ArgumentError; an empty or non-numeric port and a missing host are ArgumentErrors, not `not a number`"),
+        ("LogIntegers", 111, "Math.Log10/Log2/Log(x, base) of an integer below 1 (or in an integer base below 2) is an ArgumentException; of floats, -inf and nan as before"),
+        ("HttpUrls", 1111, "HttpClient.Get: a scheme other than http and https is an ArgumentException; an empty or non-numeric port and a missing host are ArgumentErrors, not `not a number`"),
         ("ListVacated", 11111, "List.RemoveAt/Pop/RemoveAll/Clear (Stack.Pop, Queue.Dequeue) leave no reference in the slots they vacate (Items() past Count is null)"),
         ("RegexBacktracking", 11111, "Regex: `(a+)+b`, `(a|aa)+b`, `(?:a+a+)+b` and `(\\w+\\s?)+$` fail fast (failures of an iteration's end remembered per position), a repeated sequence `(?:ab)+` takes all its units, `needle\\d+`/`[0-9]+` found far into 200,000 units (first-unit prefilter), `^x` only at 0, empty matches, nullable bodies (`(a*)*b`), lazy and bounded group repeats"),
         ("JsonLarge", 11111, "JsonValue: a 20,000-member object built with Set (one replaced), written and read back in order (Count, KeyAt, ValueAt, Get, Has); a duplicate key past eight members replaces in place; objects of one shape (escaped keys too) read alike; control characters and quotes written as escapes; numbers past 15 digits"),
@@ -4163,7 +4163,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("DelayWhileYielding", 11, "Task.Delay finishes while another task keeps yielding (`await Task.Yield()` in a loop); two delays due in order"),
         ("SyncDisposes", 1111111, "Mutex, Condition, Lock, the events, SemaphoreSlim, CountdownEvent, ConcurrentQueue and BlockingCollection release their native handles with Dispose; 2000 Parallel.For calls free their event (the last user does) and stay correct"),
         ("PoolWakesScheduler", 111, "a pool task awaited or waited for while a 1 s Task.Delay is pending finishes in milliseconds (the scheduler sleeps on Changed, bounded by the timer, not on the timer)"),
-        ("UnseekableStreams", 111111111, "the console, a socket and a BufferedStream over it report CanSeek false and throw IOError on Seek and Position (and still read); MemoryStream and a BufferedStream over it can seek"),
+        ("UnseekableStreams", 111111111, "the console, a socket and a BufferedStream over it report CanSeek false and throw IOException on Seek and Position (and still read); MemoryStream and a BufferedStream over it can seek"),
         ("FloatKeys", 1111, "f32 and f16 as keys of a Dictionary and a HashSet (IHashable as every number): -0 found as 0, NaN as NaN"),
         ("Operators", 11111, "operators a value type declares (`op +`, unary `-` and `!`, `==`, `<`, `+=`; `!=` from `==`), and an enum's ToString"),
         ("Dates", 1111111, "DateTime: day of week, AddMonths/AddYears at month ends, differences, leap years, Unix time, parts, a date that does not exist"),
@@ -4192,12 +4192,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("Computed", 111111, "`computed` with a cache (System.Reactive.Computed<T>): computed on the first read only, stale when something it read changes (not computed until read again), effects reading it rerun, a computed of a computed, one computation per Batch"),
         ("Dependencies", 1111111111, "an effect's dependencies are those of its last run only (a Source it stops reading no longer runs it; `Effect.Sources`), `Dispose` releases them; a computed depends on what its last computation read; `Computed<T>` used directly: `Stale`, `Value`, `Dispose` keeps the last value"),
         ("Resources", 111, "`System.Resources` with resources installed at run time (Install, Has, Names, Read as `u8[]?`, ReadText as `str?`); the built-in ones (the assembly's, through the `$resources.*` services) are tested by the Hive build"),
-        ("Json", 1111111, "`System.Text.JsonValue`: Parse of objects, arrays, strings, numbers, bools and null (Kind, Count, Get/At, AsString/AsNumber/AsBool, IsNull), compact ToString, values built by hand (Set/Add) that round-trip, `\\u` escapes with a surrogate pair, FormatError on bad text"),
+        ("Json", 1111111, "`System.Text.JsonValue`: Parse of objects, arrays, strings, numbers, bools and null (Kind, Count, Get/At, AsString/AsNumber/AsBool, IsNull), compact ToString, values built by hand (Set/Add) that round-trip, `\\u` escapes with a surrogate pair, FormatException on bad text"),
         ("Regexes", 11111, "`System.Text.Regex` (backtracking over UTF-8 units): literals, `.`, classes and ranges with negation, `\\d \\w \\s`, anchors, capturing and `(?:)` groups, alternatives, greedy and lazy quantifiers with bounds; IsMatch, Match (Index, Value, Group), Matches, Replace with `$n`"),
         ("LongRegexes", 11111, "`System.Text.Regex` over 100,000 units: `a*`, `.*`, `\\w+`, lazy `a*?b`, `[^b]{3,}b`, `(?:a)*` and `a+$` match without exhausting the stack (a repeated single-unit atom is a loop that backs off by position), and the same greedy/lazy/bounded semantics on short texts"),
         ("ReactiveErrors", 1111, "an exception thrown inside an effect reaches the assignment that triggered it and leaves the effect runnable (`Reactive.Current` restored, the next change runs it again); one thrown inside `Reactive.Batch` reaches the caller and still runs the batch's effects once"),
         ("ComputedInBatch", 111, "a `computed` read inside `Reactive.Batch` is computed from the current values (not the stale one kept before the batch), while the effects reading it run once at the end"),
-        ("Processes", 1111, "`System.Diagnostics.Process`: Run(command, arguments) with the output captured and the exit code, Start + ReadAll + WaitForExit, a program that cannot start throws IOError (cmd on Windows, /bin/sh elsewhere)"),
+        ("Processes", 1111, "`System.Diagnostics.Process`: Run(command, arguments) with the output captured and the exit code, Start + ReadAll + WaitForExit, a program that cannot start throws IOException (cmd on Windows, /bin/sh elsewhere)"),
         ("FilesMore", 11111, "File.Copy, Move (with and without replacing), GetLength and IsLink, Directory.GetAllFiles and Delete with what it has, Path.GetFullPath"),
         ("Network", 111, "`System.Net`: a TcpListener on a port the system picks, a TcpClient that connects to it, an echo through NetworkStream from a thread, and HttpClient.Get against a one-request HTTP server on another thread (status 200, body)"),
         ("Exchange", 1111, "`System.Runtime.Exchange`: packets (native memory, length + bytes) that carry strings and bytes between GC domains by copy: Pack(str)/PackBytes(u8[]), Length, Text and Bytes (which copy into this domain and free the packet), the empty packet"),

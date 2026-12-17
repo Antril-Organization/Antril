@@ -119,17 +119,17 @@ public sealed class ServicesTests : CheckedTest
     {
         var catalog = HirCatalog.Create(core);
         Check("namespaces", catalog.Namespaces.SequenceEqual(["System", "System.Collections", "System.Collections.Concurrent", "System.Diagnostics", "System.IO", "System.IO.Compression", "System.Net", "System.Net.Security", "System.Reactive", "System.Reflection", "System.Resources", "System.Runtime", "System.Runtime.InteropServices", "System.Runtime.Quoting", "System.Security", "System.Security.Cryptography", "System.Text", "System.Threading", "System.Threading.Tasks", "System.Web", "System.Web.Components"]), string.Join(", ", catalog.Namespaces));
-        Check("types of System.IO", catalog.TypesIn("System.IO").Select(t => t.Name).SequenceEqual(["BinaryReader", "BinaryWriter", "BufferedStream", "Directory", "EndOfStreamError", "File", "FileAccess", "FileMode",
-            "FileStream", "HandleStream", "IOError", "MemoryStream", "Path", "SeekOrigin", "Stream", "StreamReader", "StreamWriter",
+        Check("types of System.IO", catalog.TypesIn("System.IO").Select(t => t.Name).SequenceEqual(["BinaryReader", "BinaryWriter", "BufferedStream", "Directory", "EndOfStreamException", "File", "FileAccess", "FileMode",
+            "FileStream", "HandleStream", "IOException", "MemoryStream", "Path", "SeekOrigin", "Stream", "StreamReader", "StreamWriter",
             "StringReader", "StringWriter", "TextReader", "TextWriter"]),
             string.Join(", ", catalog.TypesIn("System.IO").Select(t => t.Name)));
         var list = catalog.Find("System.Collections.List");
         Check("Find(\"System.Collections.List\") and List`1", list is { Arity: 1 } && catalog.Find("List`1") == list && catalog.Find("System.Collections.List<T>") == list);
         Check("docs survive the .lva", list?.Declared.First(m => m.Name == "Add").Doc == "Adds `item` at the end.", list?.Declared.First(m => m.Name == "Add").Doc);
         Check("places survive the .lva", list?.Location is { Line: > 0 } spot && spot.File.EndsWith("List.ant"), list?.Location?.ToString());
-        var format = catalog.Find("System.FormatError")!;
+        var format = catalog.Find("System.FormatException")!;
         var members = format.Members();
-        Check("inherited members (FormatError has Exception's Message)", members.Any(m => m.Name == "Message" && m.Inherited), string.Join(", ", members.Select(m => m.Name)));
+        Check("inherited members (FormatException has Exception's Message)", members.Any(m => m.Name == "Message" && m.Inherited), string.Join(", ", members.Select(m => m.Name)));
         Check("constructors are not inherited", members.Count(m => m.Member.Kind == CatalogMemberKind.Constructor) == format.Declared.Count(m => m.Kind == CatalogMemberKind.Constructor));
         var exception = catalog.Find("System.Exception")!;
         Check("DerivedFrom(Exception)", catalog.DerivedFrom(exception).Count() >= 6, string.Join(", ", catalog.DerivedFrom(exception)));

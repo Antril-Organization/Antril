@@ -697,7 +697,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                 str folder = Environment.GetCommandLineArgs()[0];
                 Assembly? loaded = null;
                 try { loaded = Assembly.Load(folder + "/plugin/bin/Hello.dll"); }
-                catch (AssemblyLoadError e) { Console.WriteLine("error: " + e.Message); return 1; }
+                catch (AssemblyLoadException e) { Console.WriteLine("error: " + e.Message); return 1; }
                 if (loaded is not Assembly hello)
                     return 1;
                 Console.WriteLine(hello.Name + " " + hello.GetTypes().Length + " " + Assembly.Loaded.Length + " " + (Assembly.Load(folder + "/plugin/bin/Hello.dll") == hello));
@@ -733,9 +733,9 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                     Console.WriteLine(tools.GetMethod("TextType")?.Invoke(null, []) == typeof(str));
                 }
                 try { Assembly.Load(folder + "/other/bin/Other.dll"); }
-                catch (AssemblyLoadError e) { Console.WriteLine(e.Message.Contains("another runtime")); }
+                catch (AssemblyLoadException e) { Console.WriteLine(e.Message.Contains("another runtime")); }
                 try { Assembly.Load(folder + "/nope.dll"); }
-                catch (AssemblyLoadError e) { Console.WriteLine(e.Message.Contains("cannot load")); }
+                catch (AssemblyLoadException e) { Console.WriteLine(e.Message.Contains("cannot load")); }
                 return 0;
             }
             """);

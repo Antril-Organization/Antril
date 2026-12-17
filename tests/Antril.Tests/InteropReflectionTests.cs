@@ -66,7 +66,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         RunPrinting(CoreLibrary.Sources, "nulls and any", NullsAndAnySource, NullsAndAnyExpected);
 
     /// <summary>
-    /// `x!` (the value, or a NullError), a `?.` that skips the rest of its chain, and every kind of value as an `any`:
+    /// `x!` (the value, or a NullException), a `?.` that skips the rest of its chain, and every kind of value as an `any`:
     /// objects as themselves, values in their boxes, arrays, functions and nullable values too, by conversion or through
     /// a type parameter, and back with `is` and casts.
     /// </summary>
@@ -137,7 +137,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         		{
         			Console.WriteLine(none!.Value);
         		}
-        		catch (NullError e)
+        		catch (NullException e)
         		{
         			Console.WriteLine(e.Message);
         		}
@@ -220,7 +220,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         		{
         			Console.WriteLine(e.ToString());
         		}
-        		Console.WriteLine(new NullError("gone").ToString() + " | " + new IndexError().TypeName());
+        		Console.WriteLine(new NullException("gone").ToString() + " | " + new IndexException().TypeName());
         	}
         }
         """;
@@ -263,8 +263,8 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         9
         9
         written through reflection
-        System.ArgumentError: WriteLine takes 1 argument(s), not 0
-        System.NullError: gone | System.IndexError
+        System.ArgumentException: WriteLine takes 1 argument(s), not 0
+        System.NullException: gone | System.IndexException
 
         """;
 
@@ -1137,7 +1137,7 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         104
         12
         -2147483648
-        System.OverflowError
+        System.OverflowException
         127
         ListInt32[]x
         16

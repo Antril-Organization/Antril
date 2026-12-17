@@ -41,7 +41,7 @@ public sealed class NullNarrowingTests : CheckedTest
         NotNull(N? n) : i32 => n is not null ? n.v : 0;
         Arms(N? n) : i32 => n switch { null => 0, _ => n.v };
         Count(N? first) : i32 { i32 s = 0; N? n = first; loop (n != null) { s += n.v; n = n.next; } return s; }
-        Thrown(N? n) : i32 { if (n == null) throw new InvalidOperationError("none"); return n.v; }
+        Thrown(N? n) : i32 { if (n == null) throw new InvalidOperationException("none"); return n.v; }
         Number(i32? x) : i32 { if (x != null) return x + 1; return 0; }
         Has(i32? x) : i32 => x.HasValue ? x + 1 : 0;
         Kept(i32? x) : i32 { if (x != null) return x.Value; return 0; }
