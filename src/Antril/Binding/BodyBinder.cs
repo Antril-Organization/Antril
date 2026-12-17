@@ -560,6 +560,9 @@ namespace Antril.Binding
             return index;
         }
 
+        /// <summary>The loop statement <see cref="Looping"/> is binding (its own case binds it then).</summary>
+        private Stmt? looping;
+
         /// <summary>Where each local is declared (recorded locals only).</summary>
         private Dictionary<int, TextSpan> localSpans = [];
 
@@ -644,16 +647,25 @@ namespace Antril.Binding
                 case ExprStmt e:
                     return new H.ExprStmt(Expression(e.Expression, null));
                 case IfStmt s:
-                {
-                    var condition = Condition(s.Condition);
-                    var then = Nested(s.Then);
-                    var otherwise = s.Else is { } e ? Nested(e) : null;
-                    return new H.IfStmt(condition, then, otherwise);
-                }
+                    return If(s);
                 case WhileLoop loop:
+                    return Looping(loop, () =>
+                    {
+                        var condition = Condition(loop.Condition);
+                        return new H.WhileStmt(condition, Knowing(Facts(loop.Condition, true), () => Loop(loop.Body)));
+                    });
+                case DoLoop or ForLoop or CounterLoop or RangeLoop or ForeachLoop when !ReferenceEquals(statement, looping):
                 {
-                    var condition = Condition(loop.Condition);
-                    return new H.WhileStmt(condition, Loop(loop.Body));
+                    var outer = looping;
+                    looping = statement;
+                    try
+                    {
+                        return Looping(statement, () => StatementCore(statement));
+                    }
+                    finally
+                    {
+                        looping = outer;
+                    }
                 }
                 case DoLoop loop:
                 {
@@ -703,10 +715,10 @@ namespace Antril.Binding
                 }
                 case SwitchStmt s:
                 {
-                    var value = Expression(s.Value, null);
+                    var value = Raw(Expression(s.Value, null));
                     var sections = new List<H.SwitchSection>();
                     breakables.Add(false);
-                    foreach (var arm in s.Arms)
+                    Arms(s.Value, s.Arms, arm =>
                     {
                         Push(arm.Span);
                         var pattern = Pattern(arm.Pattern, value.Type);
@@ -714,7 +726,7 @@ namespace Antril.Binding
                         var body = arm.Body is Stmt armStatement ? Statement(armStatement) : new H.ExprStmt(Expression((Expr)arm.Body, null));
                         Pop();
                         sections.Add(new H.SwitchSection([pattern], guard, body));
-                    }
+                    });
                     breakables.RemoveAt(breakables.Count - 1);
                     return new H.SwitchStmt(value, [.. sections]);
                 }
@@ -982,11 +994,17 @@ namespace Antril.Binding
 
         private H.Stmt Try(TryStmt t)
         {
+            // A handler may run from anywhere in the body: only what the body does not assign is still known in it, and after.
+            var entry = new HashSet<(bool, int)>(notNull);
             var body = Block(t.Body);
+            notNull = entry;
+            Forget(t);
+            var known = new HashSet<(bool, int)>(notNull);
             var catches = new List<H.CatchClause>();
             catchDepth++;
             foreach (var clause in t.Catches)
             {
+                notNull = new(known);
                 Push(clause.Span);
                 H.HirType? type = null;
                 int local = -1;
@@ -1006,7 +1024,9 @@ namespace Antril.Binding
                 catches.Add(new H.CatchClause(IsError(type ?? H.HirType.Void) ? null : type, local, null, handler));
             }
             catchDepth--;
+            notNull = new(known);
             var @finally = t.Finally is { } f ? Block(f) : null;
+            notNull = known;
             return new H.TryStmt(body, [.. catches], @finally);
         }
 
@@ -1255,8 +1275,8 @@ namespace Antril.Binding
                 case ConditionalExpr conditional:
                 {
                     var condition = Condition(conditional.Condition);
-                    var then = Expression(conditional.Then, expected);
-                    var otherwise = Expression(conditional.Else, expected ?? then.Type);
+                    var then = Knowing(Facts(conditional.Condition, true), () => Expression(conditional.Then, expected));
+                    var otherwise = Knowing(Facts(conditional.Condition, false), () => Expression(conditional.Else, expected ?? then.Type));
                     var (a, b, type) = Unify(then, otherwise, expected, conditional.Span);
                     return new H.ConditionalExpr(condition, a, b, type);
                 }
@@ -1270,7 +1290,7 @@ namespace Antril.Binding
                 }
                 case IsExpr test:
                 {
-                    var value = Expression(test.Value, null);
+                    var value = Raw(Expression(test.Value, null));
                     var pattern = Pattern(test.Pattern, value.Type);
                     return new H.IsExpr(value, pattern, H.HirType.Bool);
                 }
@@ -1450,12 +1470,12 @@ namespace Antril.Binding
                 // A `&mut T` local (`&mut Counter r = &mut x;`) reads and writes what it refers to, as such a parameter does.
                 return locals[local].Type is H.ReferenceType held
                     ? new H.DerefExpr(new H.LocalExpr(local, held), held.Target)
-                    : new H.LocalExpr(local, unknownLocals.Contains(local) ? ErrorType : locals[local].Type);
+                    : Narrowed(new H.LocalExpr(local, unknownLocals.Contains(local) ? ErrorType : locals[local].Type), name.Name, (false, local));
             if (parameters.TryGetValue(name.Name, out int parameter))
                 // A `&mut T` parameter (a Deconstruct's) reads and writes what it refers to.
                 return method.Parameters[parameter] is H.ReferenceType reference
                     ? new H.DerefExpr(new H.ParamExpr(parameter, reference), reference.Target)
-                    : new H.ParamExpr(parameter, method.Parameters[parameter]);
+                    : Narrowed(new H.ParamExpr(parameter, method.Parameters[parameter]), name.Name, (true, parameter));
             if (name.Name == "this")
                 return IsStatic ? Failed("AN2029", "`this` is not available in a static function", name.Span) : new H.ThisExpr(owner.Type);
             if (name.Name == "base")
@@ -1610,7 +1630,7 @@ namespace Antril.Binding
         /// </summary>
         private H.Expr ConditionalAccess(Expr targetSyntax, Func<H.Expr, H.Expr> access, TextSpan span)
         {
-            var target = Expression(targetSyntax, null);
+            var target = Raw(Expression(targetSyntax, null));
             if (IsError(target.Type))
                 return target;
             if (target.Type is not H.NullableType { Inner: var inner })
@@ -1695,6 +1715,8 @@ namespace Antril.Binding
         {
             if (IsError(target.Type))
                 return target;
+            if (member.Name is "HasValue" or "Value" && Raw(target) is { Type: H.NullableType { Inner: var held } } raw && !IsReference(held))
+                target = raw; // `x.Value` where `x` is known not null: still the `i32?`'s
             if (target.Type is H.NullableType { Inner: var valueType } && !IsReference(valueType))
             {
                 // A nullable value: whether it has one, and the value (which throws when it has none).
@@ -2231,6 +2253,11 @@ namespace Antril.Binding
                 types[p] = type;
                 locals[p] = Declare(parameter.Name, type, parameter.Span);
             }
+            // What the lambda assigns is never known not null (it may run between a check and a use), and nothing known
+            // around it is known in it (it may run after the variable changes).
+            writtenInLambdas.UnionWith(Written(lambda));
+            var outerKnown = notNull;
+            notNull = [];
             // The body is a function of its own: its returns, its loops.
             var outerReturn = returnType;
             var outerInferred = inferredResult;
@@ -2266,6 +2293,7 @@ namespace Antril.Binding
             finally
             {
                 lambdaDepth--;
+                notNull = outerKnown;
                 returnType = outerReturn;
                 inferredResult = outerInferred;
                 breakables = outerBreakables;
@@ -3412,7 +3440,22 @@ namespace Antril.Binding
         /// <summary>An expression that names a place to assign: a local, a parameter, a field, an element, <c>*p</c>.</summary>
         private H.Expr Place(Expr expression)
         {
-            var bound = Expression(expression, null);
+            // Written, the variable stops being known not null (an assignment's after its value is read).
+            var variable = Variable(expression);
+            if (variable is { } forgotten && forgotten != assigning)
+                notNull.Remove(forgotten);
+            if (variable is not null)
+                placeDepth++;
+            H.Expr bound;
+            try
+            {
+                bound = Expression(expression, null);
+            }
+            finally
+            {
+                if (variable is not null)
+                    placeDepth--;
+            }
             if (ReadOnlyReason(bound, $"`{source[expression.Span]}`") is var (code, reason))
                 return Failed(code, reason, expression.Span);
             switch (bound)
@@ -3544,6 +3587,22 @@ namespace Antril.Binding
         }
 
         private H.Expr Assign(AssignExpr assign)
+        {
+            var outer = assigning;
+            assigning = Variable(assign.Target);
+            try
+            {
+                return AssignValue(assign);
+            }
+            finally
+            {
+                if (assigning is { } written)
+                    notNull.Remove(written);
+                assigning = outer;
+            }
+        }
+
+        private H.Expr AssignValue(AssignExpr assign)
         {
             if (assign.Target is IndexExpr index)
             {
@@ -3691,7 +3750,11 @@ namespace Antril.Binding
         {
             var op = binary.Operator;
             if (op is BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr)
-                return new H.BinaryExpr(Hir(op), boundLeft is null ? Condition(binary.Left) : Convert(boundLeft, H.HirType.Bool, binary.Left.Span), Condition(binary.Right), H.HirType.Bool);
+            {
+                var first = boundLeft is null ? Condition(binary.Left) : Convert(boundLeft, H.HirType.Bool, binary.Left.Span);
+                var second = Knowing(Facts(binary.Left, op == BinaryOperator.LogicalAnd), () => Condition(binary.Right));
+                return new H.BinaryExpr(Hir(op), first, second, H.HirType.Bool);
+            }
             if (op == BinaryOperator.Coalesce)
                 return Coalesce(binary, expected);
             bool comparison = Comparison(op);
@@ -3719,6 +3782,7 @@ namespace Antril.Binding
                 bool leftNull = left is H.LiteralExpr { Value: H.NullConstant }, rightNull = right is H.LiteralExpr { Value: H.NullConstant };
                 if (leftNull || rightNull)
                 {
+                    (left, right) = (Raw(left), Raw(right));
                     var other = leftNull ? right : left;
                     if (other.Type is not H.NullableType)
                     {
@@ -4380,7 +4444,7 @@ namespace Antril.Binding
 
         private H.Expr Coalesce(BinaryExpr binary, H.HirType? expected)
         {
-            var left = Expression(binary.Left, expected is null ? null : new H.NullableType(expected is H.NullableType n ? n.Inner : expected));
+            var left = Raw(Expression(binary.Left, expected is null ? null : new H.NullableType(expected is H.NullableType n ? n.Inner : expected)));
             if (IsError(left.Type))
                 return left;
             if (left.Type is not H.NullableType nullable)
@@ -4689,9 +4753,9 @@ namespace Antril.Binding
 
         private H.Expr Switch(SwitchExpr s, H.HirType? expected)
         {
-            var value = Expression(s.Value, null);
+            var value = Raw(Expression(s.Value, null));
             var arms = new List<(H.Pattern Pattern, H.Expr? Guard, H.Expr Value, TextSpan Span)>();
-            foreach (var arm in s.Arms)
+            Arms(s.Value, s.Arms, arm =>
             {
                 Push(arm.Span);
                 var pattern = Pattern(arm.Pattern, value.Type);
@@ -4699,7 +4763,7 @@ namespace Antril.Binding
                 var result = Expression((Expr)arm.Body, expected ?? arms.FirstOrDefault().Value?.Type);
                 Pop();
                 arms.Add((pattern, guard, result, arm.Body.Span));
-            }
+            });
             if (arms.Count == 0)
                 return Failed("AN2085", "a switch expression needs an arm", s.Span);
             var type = expected ?? arms.Select(a => a.Value.Type).FirstOrDefault(t => !Literal(arms.First(a => a.Value.Type == t).Value)) ?? arms[0].Value.Type;
