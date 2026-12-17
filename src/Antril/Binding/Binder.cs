@@ -170,6 +170,11 @@ namespace Antril.Binding
                     type.Definition.Generics[g] = type.Outer.Definition.Generics[g];
             foreach (var type in Types.Values)
                 ResolveBase(type);
+            // `exception X : Base`: whether Base derives from System.Exception is known once every base is resolved (Base
+            // may be declared after X, and its own base is not set yet while X's is).
+            foreach (var (type, implied, impliedKind, source, span) in impliedBases)
+                if (type.Base is { } given && !given.IsOrDerives(implied))
+                    Error("AN1096", $"`{type.Name}` is {(impliedKind == "Attribute" ? "an attribute" : "an exception")}: its base is `System.{impliedKind}` or derives from it, not `{given.Name}`", source, span);
             // Constants first: enum values and other constants may name them, wherever they are declared.
             foreach (var (owner, declaration, scope) in pending)
                 if (declaration is FieldDecl { Modifiers: var m } && (m & Modifiers.Const) != 0)
@@ -502,6 +507,9 @@ namespace Antril.Binding
             return false;
         }
 
+        /// <summary>The classes declared with <c>exception</c> or <c>attribute</c> that name a base: checked after every base is resolved.</summary>
+        private readonly List<(TypeSymbol Type, TypeSymbol Implied, string Kind, SourceText Source, TextSpan Span)> impliedBases = [];
+
         private void ResolveBase(TypeSymbol type)
         {
             if (type.Declaration is not { } declaration)
@@ -612,9 +620,8 @@ namespace Antril.Binding
                     type.BaseType = (H.NamedType)implied.Type;
                     type.Definition.Base = implied.Type;
                 }
-                else if (!type.Base.IsOrDerives(implied))
-                    Error("AN1096", $"`{type.Name}` is {(impliedKind == "Attribute" ? "an attribute" : "an exception")}: its base is `System.{impliedKind}` or derives from it, not `{type.Base.Name}`",
-                        type.Scope.Source, declaration.NameSpan);
+                else
+                    impliedBases.Add((type, implied, impliedKind, type.Scope.Source, declaration.NameSpan));
             }
             if (type.IsClass && type.Base is null && ObjectSymbol is { } root && root != type)
             {
