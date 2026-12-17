@@ -1374,9 +1374,9 @@
  {
   "code": "AN2096",
   "site": "BodyBinder.cs:3257",
-  "what": "`x[i] += v` on an object with `SetAt`",
+  "what": "`x[i] += v` on a value with `SetAt` held in a field (the change would go to a copy)",
   "core": "full",
-  "source": "class C { public: i32 v; SetAt(i32 i, i32 x) { v = x; } At(i32 i) : i32 => v; } F(C c) { c[0] += 1; }"
+  "source": "value V { public: i32 v; SetAt(i32 i, i32 x) { v = x; } At(i32 i) : i32 => v; } class H { public: V v; } F(H h) { h.v[0] += 1; }"
  },
  {
   "code": "AN2097",

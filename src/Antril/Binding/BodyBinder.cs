@@ -822,7 +822,7 @@ namespace Antril.Binding
                 case RegionStmt r:
                     return new H.RegionStmt(Block(r.Body));
             }
-            Error("AN2013", "this statement comes in a later phase of the new compiler", statement.Span);
+            Error("AN2013", $"the compiler does not bind this statement ({statement.GetType().Name}): this is a bug in Antril, please report it", statement.Span);
             return new H.BlockStmt([]);
         }
 
@@ -1393,7 +1393,7 @@ namespace Antril.Binding
                 case RangeExpr r:
                     return Failed("AN2026", "a range goes in a loop or a pattern", r.Span);
             }
-            return Failed("AN2027", "this expression comes in a later phase of the new compiler", expression.Span);
+            return Failed("AN2027", $"the compiler does not bind this expression ({expression.GetType().Name}): this is a bug in Antril, please report it", expression.Span);
         }
 
         /// <summary>The type of a bare <c>null</c> (no expected type): it converts to any nullable type.</summary>
@@ -3434,7 +3434,7 @@ namespace Antril.Binding
                     return new H.DerefExpr(pointer, p.Target);
                 }
             }
-            return Failed("AN2069", "this operator comes in a later phase of the new compiler", unary.Span);
+            return Failed("AN2069", $"the compiler does not bind the operator {unary.Operator}: this is a bug in Antril, please report it", unary.Span);
         }
 
         /// <summary>An expression that names a place to assign: a local, a parameter, a field, an element, <c>*p</c>.</summary>
@@ -3610,8 +3610,8 @@ namespace Antril.Binding
                 var receiver = Expression(index.Target, null);
                 if (!IsError(receiver.Type) && receiver.Type is not H.ArrayType && binder.MemberSymbolOf(receiver.Type) is { } indexed && indexed.FindMethods("SetAt").Count > 0)
                 {
-                    if (assign.Operator is not null)
-                        return Failed("AN2096", "`x[i] op= v` on an object comes in a later phase of the new compiler: write `x[i] = x[i] op v`", assign.Span);
+                    if (assign.Operator is { } compound)
+                        return CompoundAt(index, receiver, compound, assign);
                     return MemberCall(receiver, "SetAt", [.. index.Indices, assign.Value], assign.Span, index.Span);
                 }
             }
@@ -3664,6 +3664,33 @@ namespace Antril.Binding
             }
             var assigned = Convert(Expression(assign.Value, target.Type), target.Type, assign.Value.Span);
             return new H.AssignExpr(target, assigned, target.Type);
+        }
+
+        /// <summary>
+        /// <c>x[i] op= v</c> on an object or value with <c>At</c>/<c>SetAt</c>: <c>x.SetAt(i, x.At(i) op v)</c>, with <c>x</c> and
+        /// each index worked out once (a name or a literal is read again; anything else goes in a variable first).
+        /// </summary>
+        private H.Expr CompoundAt(IndexExpr index, H.Expr receiver, BinaryOperator op, AssignExpr assign)
+        {
+            var spilled = new List<H.Stmt>();
+            Expr Once(Expr written, Func<H.Expr> bind)
+            {
+                if (written is NameExpr or IntegerLiteral or FloatLiteral or StringLiteral or CharLiteral or BoolLiteral)
+                    return written;
+                var bound = bind();
+                string name = $"$at{locals.Count}";
+                spilled.Add(new H.LocalStmt(Declare(name, bound.Type, default), bound));
+                return new NameExpr(name, [], written.Span);
+            }
+            // A value held anywhere but a variable would be copied, and `SetAt` would change the copy.
+            if (index.Target is not NameExpr && binder.SymbolOf(receiver.Type) is { IsStruct: true })
+                return Failed("AN2096", $"`{Symbol(op)}=` on an element of a value that is not in a variable changes a copy: write `x[i] = x[i] {Symbol(op)} v` on a variable that holds it", assign.Span);
+            var target = Once(index.Target, () => receiver);
+            var indices = index.Indices.Select(i => Once(i, () => Expression(i, null))).ToArray();
+            var current = new CallExpr(new MemberExpr(target, "At", [], index.Span), indices, index.Span);
+            var combined = new BinaryExpr(op, current, assign.Value, assign.Span);
+            var call = Expression(new CallExpr(new MemberExpr(target, "SetAt", [], index.Span), [.. indices, combined], assign.Span), null);
+            return spilled.Count == 0 || IsError(call.Type) ? call : new H.BlockExpr([.. spilled], call, call.Type);
         }
 
         internal static string Symbol(BinaryOperator op) => op switch
@@ -4926,7 +4953,7 @@ namespace Antril.Binding
                 case NotPattern not:
                     return new H.NotPattern(Pattern(not.Operand, type));
             }
-            Error("AN2087", "this pattern comes in a later phase of the new compiler", pattern.Span);
+            Error("AN2087", $"the compiler does not bind this pattern ({pattern.GetType().Name}): this is a bug in Antril, please report it", pattern.Span);
             return new H.DiscardPattern();
         }
 
