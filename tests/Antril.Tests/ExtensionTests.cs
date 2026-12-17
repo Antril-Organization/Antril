@@ -33,12 +33,13 @@ public sealed partial class ExtensionTests : CheckedTest
     /// <summary>Where a snippet is written: at the top of a file, among a type's members or among a function's statements.</summary>
     private static string Placed(string name, string text) => name switch
     {
-        "Property" => "class Holder { i32 field; public: " + text + " }",
         "If" or "If else" or "Loop while" => "F(bool condition) { " + text + " }",
         "Loop over a range" => "F(i32 n) { " + text + " }",
         "Loop over items" => "F(i32[] items) { " + text + " }",
-        // The arm is left to be written: its pattern and what it gives are filled as a person would.
-        "Switch" => "F(i32 value) : i32 { i32 pattern = 0; return " + text.Replace("pattern => ,", "1 => 1,").Replace("_ => ,", "_ => 0,").Replace("switch (value)", "value switch") + "; }",
+        "Switch" => "F(i32 value) { " + text + " }",
+        "Property" or "Auto property" or "Constructor" => "class Holder { i32 field; public: " + text + " }",
+        "Constructor with base" => "base class Parent { public: new(str message) { } }\nclass Holder : Parent { public: " + text + " }",
+        "Operator" => "value Name { public: i32 x; " + text + " }",
         "Try" or "Print" or "Unsafe" => "F() { " + text + " }",
         // The body is left to be written: what it returns is filled as a person would.
         "Function" => text.Replace("{\n\t\n}", "{\n\treturn 0;\n}"),
