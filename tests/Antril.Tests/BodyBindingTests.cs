@@ -108,6 +108,9 @@ public sealed class BodyBindingTests : CheckedTest
             ("F<T : new(i32)>() : T => new T(nope);", "AN2033", "`nope`", "`new T(…)` with an unknown argument"),
             ("F<T : new(i32)>() : T => new T(\"s\");", "AN2125", "`T : new(", "`new T(…)` with an argument no constraint takes"),
             ("public class C { public: new(i32 x) { } } F() : C => new C(\"s\");", "AN2084", "expected `i32`, found `str`", "a constructor with a wrong argument"),
+            ("public value P { public: i32 x; } Add<T : op +(T, T) : T>(T a, T b) : T => a + b; F() : P => Add(new P(), new P());", "AN2154", "`P` has no `op +(P, P) : P`", "a type argument without the operator a constraint asks for"),
+            ("public value P { public: i32 x; } public class Calc<T : op +(T, T) : T> { public: static Sum(T a, T b) : T => a + b; } F() : P => Calc<P>.Sum(new P(), new P());", "AN2154", "`P` has no `op +(P, P) : P`", "... written for a static member"),
+            ("public value P { public: i32 x; } public class Calc<T : op +(T, T) : T> { } F(Calc<P> c) { }", "AN2154", "`P` has no `op +(P, P) : P`", "... written as a parameter's type"),
             ("F() : i32 => -nope;", "AN2033", "`nope`", "`-` of an unknown name"),
             ("F() : i32 { &i32 r = &(1 + 2); return 0; }", "AN2145", "borrows a place", "`&` of a value"),
             ("F() : i32 { &i32 r = &nope; return 0; }", "AN2033", "`nope`", "`&` of an unknown name"),
@@ -273,6 +276,15 @@ public sealed class BodyBindingTests : CheckedTest
             return 0;
         }
         """, "types 0\ntypes 1\nflags\nnames 0\nnames 2\n\ndone\n");
+    /// <summary>An operator a constraint asks for, met by one a type declares: in a call and through a type written.</summary>
+    [Fact]
+    public void An_operator_constraint_met_by_a_declared_operator() => Prints("op + of a type for `T : op +(T, T) : T`", """
+        public value P { public: i32 x; new(i32 x) { this.x = x; } op +(P a, P b) : P => new P(a.x + b.x); }
+        public class Calc<T : op +(T, T) : T> { public: static Sum(T a, T b) : T => a + b; }
+        Add<T : op +(T, T) : T>(T a, T b) : T => a + b;
+        Main() { Console.WriteLine(Add(new P(1), new P(2)).x); Console.WriteLine(Calc<P>.Sum(new P(3), new P(4)).x); }
+        """, "3\n7\n");
+
     [Fact]
     public void Null_compared_with_null() => Prints("null == null", """
         Main() : i32 { bool n = null == null; Console.WriteLine(n); return 0; }

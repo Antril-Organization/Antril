@@ -2360,7 +2360,13 @@ namespace Antril.Binding
                 _ => [],
             };
             if (written.Length == type.GenericCount)
-                return TypeArguments(written);
+            {
+                // `Calc<P>.Sum(…)`: the arguments meet the type's constraints, as they do where a type is written.
+                var arguments = TypeArguments(written);
+                if (!arguments.Any(IsError))
+                    binder.CheckDeclared(type.Type.Substitute(arguments), OwnGeneric, source, target.Span, values: false);
+                return arguments;
+            }
             if (written.Length == 0 && owner.Chain().Any(c => c.Type == type))
                 return binder.AncestorArguments(owner.Type, type);
             // `str.Join(…)` and `String.Join(…)`: text in UTF-8 (String<u8>) unless the arguments are written.
@@ -3039,14 +3045,14 @@ namespace Antril.Binding
                     if (!IsError(arguments[g]) && !HasConstructor(arguments[g], wanted))
                         Error("AN2127", $"`{Show(arguments[g])}` has no constructor taking ({string.Join(", ", wanted.Select(Show))}) (the constraint of `{generics[g].Name}`)", span);
                 }
-                // `T : op ~(T) : T`: the operator, when the operands are primitives (whose operators the language has).
+                // `T : op ~(T) : T`: the operator, the language's (primitives) or one a type declares.
                 foreach (var op in generics[g].Operators)
                 {
                     if (IsError(arguments[g]))
                         break;
                     var operands = op.Operands.Select(o => o.Substitute(typeArguments, methodArguments)).ToArray();
                     var result = op.Result.Substitute(typeArguments, methodArguments);
-                    if (operands.All(o => o is H.PrimitiveType) && result is H.PrimitiveType && !binder.HasOperator(new H.OperatorRequirement(op.Symbol, operands, result)))
+                    if (!operands.Any(IsError) && !IsError(result) && binder.ProvidesOperator(new H.OperatorRequirement(op.Symbol, operands, result)) == false)
                     {
                         string symbol = op.Symbol.EndsWith(Binder.PostfixSuffix, StringComparison.Ordinal) ? op.Symbol[..^Binder.PostfixSuffix.Length] : op.Symbol;
                         Error("AN2154", $"`{Show(arguments[g])}` has no `op {symbol}({string.Join(", ", operands.Select(Show))}) : {Show(result)}` (the constraint of `{generics[g].Name}`)", span);
