@@ -1618,6 +1618,23 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                     op !(Money a) : bool => a.Cents == 0;
             }
 
+            public FloatKeys() : i32
+            {
+                // f32 and f16 are hashable as every number is: keys of a Dictionary and a HashSet, -0 found as 0, NaN as NaN.
+                Dictionary<f32, i32> d = new Dictionary<f32, i32>();
+                d[(f32)1.5] = 1;
+                d[(f32)0] = 2;
+                d[Float32.NaN] = 3;
+                i32 r = d[(f32)1.5] == 1 ? 1 : 0;
+                r = r * 10 + (d[-(f32)0] == 2 ? 1 : 0);
+                r = r * 10 + (d[Float32.NaN] == 3 && d.Count == 3 ? 1 : 0);
+                HashSet<f16> h = new HashSet<f16>();
+                h.Add((f16)2.5);
+                h.Add((f16)2.5);
+                r = r * 10 + (h.Count == 1 && h.Contains((f16)2.5) ? 1 : 0);
+                return r;
+            }
+
             public enum Shade { Light, Dark = 5, Deep }
 
             public Operators() : i32
@@ -4147,6 +4164,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("SyncDisposes", 1111111, "Mutex, Condition, Lock, the events, SemaphoreSlim, CountdownEvent, ConcurrentQueue and BlockingCollection release their native handles with Dispose; 2000 Parallel.For calls free their event (the last user does) and stay correct"),
         ("PoolWakesScheduler", 111, "a pool task awaited or waited for while a 1 s Task.Delay is pending finishes in milliseconds (the scheduler sleeps on Changed, bounded by the timer, not on the timer)"),
         ("UnseekableStreams", 111111111, "the console, a socket and a BufferedStream over it report CanSeek false and throw IOError on Seek and Position (and still read); MemoryStream and a BufferedStream over it can seek"),
+        ("FloatKeys", 1111, "f32 and f16 as keys of a Dictionary and a HashSet (IHashable as every number): -0 found as 0, NaN as NaN"),
         ("Operators", 11111, "operators a value type declares (`op +`, unary `-` and `!`, `==`, `<`, `+=`; `!=` from `==`), and an enum's ToString"),
         ("Dates", 1111111, "DateTime: day of week, AddMonths/AddYears at month ends, differences, leap years, Unix time, parts, a date that does not exist"),
         ("TimeSpans", 1111111, "TimeSpan: From*, parts, + - unary - * /, ToString c/g/custom, Parse and TryParse"),
