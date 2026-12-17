@@ -587,6 +587,17 @@ public sealed class ServicesTests : CheckedTest
         int ten = values.IndexOf("add(10", StringComparison.Ordinal) + 4;
         Check("the hover's range: the word it is about", valued.HoverRange(ten + 1) == (4, 97, 4, 99) && values.Split('\n')[4].Substring(97, 2) == "10",
             valued.HoverRange(ten + 1)?.ToString() + " " + values.Split('\n')[4].IndexOf("10", StringComparison.Ordinal));
+        // An operator a type declares: its declaration, where `a + b` calls it.
+        string money = "import System;\n\npublic value Money { public: i64 Cents; new(i64 cents) { Cents = cents; }\n\top +(Money a, Money b) : Money => new Money(a.Cents + b.Cents); }\n"
+            + "F(Money a, Money b) : Money => a + b;\n";
+        var priced = workspace.Analyze(new SourceText(money, "money.ant"));
+        int plus = money.IndexOf("a + b;", StringComparison.Ordinal) + 2;
+        hover = service.Hover(priced, plus);
+        Check("hover on a user operator's `+`: its declaration", hover?.Signature.Contains("op +(Money a, Money b) : Money", StringComparison.Ordinal) == true && hover.Doc?.EndsWith(" `Money`.", StringComparison.Ordinal) == true,
+            $"{hover?.Signature} / {hover?.Doc} / " + string.Join("; ", priced.Problems.Select(p => p.Message)));
+        Check("... and its definition", service.Definition(priced, plus) is { Line: 4 }, service.Definition(priced, plus)?.ToString());
+        Check("`+` of two `i64`s: no operator a type declares", service.Hover(priced, money.IndexOf("a.Cents + b", StringComparison.Ordinal) + 8) is null,
+            service.Hover(priced, money.IndexOf("a.Cents + b", StringComparison.Ordinal) + 8)?.Signature);
         // Semantic tokens: every name with what it is (library types too).
         SemanticToken? TokenAt(string marker, int delta = 0)
         {

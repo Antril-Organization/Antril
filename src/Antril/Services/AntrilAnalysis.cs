@@ -813,6 +813,9 @@ namespace Antril.Services
                 }
                 case RecordedKind.Type when Catalog.Resolve(span.Token, program) is { } type:
                     return new SymbolInfo(SymbolKind.Type, type.Name) { CatalogType = type };
+                // An operator a type declares: that method (not a call of a library's method, as `+` of strings is).
+                case RecordedKind.Operator when Catalog.Resolve(span.Member, span.MemberKind, program) is { } op && op.Name.StartsWith("$op_", StringComparison.Ordinal):
+                    return new SymbolInfo(SymbolKind.Member, op.Name) { Member = op, CatalogType = op.Type };
                 case RecordedKind.Member when Catalog.Resolve(span.Member, span.MemberKind, program) is { } member:
                 {
                     MemberView? view = null;

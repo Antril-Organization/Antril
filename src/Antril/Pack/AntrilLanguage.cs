@@ -627,7 +627,8 @@ namespace Antril.Pack
                 }
             }
             var type = symbol.Member?.Type ?? symbol.CatalogType;
-            bool own = symbol.Declared is not null || type is { Assembly.Index: 0 };
+            // An operator (`$op_Add`) has a symbol, not a name to rename.
+            bool own = (symbol.Declared is not null || type is { Assembly.Index: 0 }) && !symbol.Name.StartsWith("$op_", StringComparison.Ordinal);
             return new JsonObject { ["name"] = symbol.Name, ["renamable"] = own, ["places"] = places };
         }
 

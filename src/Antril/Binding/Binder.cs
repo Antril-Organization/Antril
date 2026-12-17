@@ -3395,7 +3395,7 @@ namespace Antril.Binding
                     if (Cast(operand, from, target) is { } converted)
                         return (converted, target);
                     if (NeverCast(operand, target))
-                        bag.Error("AN2084", $"a `{Shown(from)}` cannot be converted to `{Shown(target)}`", scope.Source, cast.Span);
+                        bag.Error("AN2084", $"`{Shown(from)}` cannot be converted to `{Shown(target)}`", scope.Source, cast.Span);
                     return null;
                 }
                 case BinaryExpr binary:
@@ -3444,7 +3444,7 @@ namespace Antril.Binding
                     if (!known)
                     {
                         if (binary.Operator is BinaryOperator.LogicalAnd or BinaryOperator.LogicalOr)
-                            bag.Error("AN2084", $"a `{Shown(common)}` is not a `bool`", scope.Source, binary.Span);
+                            bag.Error("AN2084", $"expected `bool`, found `{Shown(common)}`", scope.Source, binary.Span);
                         else
                             bag.Error("AN2078", $"`{BodyBinder.Symbol(binary.Operator)}` works on numbers, not `{Shown(common)}`", scope.Source, binary.Span);
                         return null;
