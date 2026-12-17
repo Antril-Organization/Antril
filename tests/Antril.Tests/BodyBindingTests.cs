@@ -255,6 +255,25 @@ public sealed class BodyBindingTests : CheckedTest
         }
         """, "1\n0\n0\ntrue\ntext\nlist\nother\n");
 
+    /// <summary>
+    /// An array of a nullable type in a pattern (`x is i32?[] n`): `?` before `[]` is the element's, not the conditional's,
+    /// which it stays before anything else (`x is T ? [] : [1]`). It was "expected `:`, found `n`".
+    /// </summary>
+    [Fact]
+    public void An_array_of_a_nullable_type_in_a_pattern() => Prints("is T?[] n", """
+        Count(any v) : i32 { if (v is i32?[] n) return n.Length; return -1; }
+        Empty(any v) : i32[] => v is i32 ? [] : [1, 2];
+        Main() : i32
+        {
+            Console.WriteLine(Count(new i32?[3]));
+            Console.WriteLine(Count("x"));
+            Console.WriteLine(new i32?[1] is i32?[]);
+            Console.WriteLine(Empty(1).Length);
+            Console.WriteLine(Empty("x").Length);
+            return 0;
+        }
+        """, "3\n-1\ntrue\n0\n2\n");
+
     /// <summary>An array literal where only some overloads take an array: typed by those (`GetMethod(name, [])` beside `GetMethod(name, flags)`).</summary>
     [Fact]
     public void An_array_literal_takes_the_type_of_the_overloads_that_take_arrays() => Prints("array literal and overloads", """
