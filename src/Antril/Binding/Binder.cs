@@ -791,6 +791,37 @@ namespace Antril.Binding
         }
 
         /// <summary>
+        /// Whether the operator a constraint asks for (<c>T : op +(T, T) : T</c>, with the type arguments put in) is there:
+        /// false only when it surely is not (the binder says so; the IR's check would say it later, in its words). Null
+        /// when it cannot be told here: a type parameter among the operands (its own constraints say), an enum (its
+        /// operators are built in), or a type with a base or interfaces (which may give the operator).
+        /// </summary>
+        internal bool? ProvidesOperator(H.OperatorRequirement op)
+        {
+            if (op.Operands.Any(HasParameter) || HasParameter(op.Result))
+                return null;
+            foreach (var operand in op.Operands.Append(op.Result))
+            {
+                if (operand is H.NamedType named && MemberSymbolOf(named) is { } type && (type.IsEnum || type.Base is not null || type.Interfaces.Count > 0))
+                    return null;
+            }
+            return HasOperator(op);
+
+            static bool HasParameter(H.HirType type) => type switch
+            {
+                H.GenericParamType => true,
+                H.NamedType n => n.Arguments.Any(HasParameter),
+                H.ArrayType a => HasParameter(a.Element),
+                H.InlineArrayType a => HasParameter(a.Element),
+                H.NullableType n => HasParameter(n.Inner),
+                H.PointerType p => HasParameter(p.Target),
+                H.ReferenceType r => HasParameter(r.Target),
+                H.FuncType f => f.Parameters.Any(HasParameter) || HasParameter(f.Result),
+                _ => false,
+            };
+        }
+
+        /// <summary>
         /// Whether a type has an operator: the operation built into the primitives when every type is a primitive
         /// (<c>+</c> on <c>i32</c>, <c>-</c> of a signed number), else a declared <c>op</c> of an operand's type with
         /// exactly those operands and result.
@@ -3697,6 +3728,18 @@ namespace Antril.Binding
                             && !(argument is H.GenericParamType p && own(p) is { } ownParam && NumberKinds(ownParam.Kinds) is { } kinds && kinds.All(k => allowed.Contains(H.HirType.Of(k)))
                                 || argument is H.GenericParamType q && own(q) is { OneOf.Length: > 0 } list && list.OneOf.All(allowed.Contains)))
                             Diagnostics.Error("AN2101", $"`{Shown(argument, own)}` is not one of {string.Join(", ", allowed.Select(t => Shown(t)))} (the constraint of `{generics[g].Name}`)", source, span);
+                        // `T : op +(T, T) : T`: the operator, the language's or one the type argument's type declares (not for
+                        // an interface's own parameter, `Cash : ISignedNumber<Cash>`: the interface may give it).
+                        foreach (var op in symbol.IsInterface ? [] : generics[g].Operators)
+                        {
+                            var operands = op.Operands.Select(o => o.Substitute(named.Arguments)).ToArray();
+                            var result = op.Result.Substitute(named.Arguments);
+                            if (ProvidesOperator(new H.OperatorRequirement(op.Symbol, operands, result)) == false)
+                            {
+                                string written = op.Symbol.EndsWith(PostfixSuffix, StringComparison.Ordinal) ? op.Symbol[..^PostfixSuffix.Length] : op.Symbol;
+                                Diagnostics.Error("AN2154", $"`{Shown(argument, own)}` has no `op {written}({string.Join(", ", operands.Select(o => Shown(o, own)))}) : {Shown(result, own)}` (the constraint of `{generics[g].Name}`)", source, span);
+                            }
+                        }
                     }
                     foreach (var argument in named.Arguments)
                         CheckDeclared(argument, own, source, span);
