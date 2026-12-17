@@ -598,6 +598,14 @@ public sealed class ServicesTests : CheckedTest
         Check("... and its definition", service.Definition(priced, plus) is { Line: 4 }, service.Definition(priced, plus)?.ToString());
         Check("`+` of two `i64`s: no operator a type declares", service.Hover(priced, money.IndexOf("a.Cents + b", StringComparison.Ordinal) + 8) is null,
             service.Hover(priced, money.IndexOf("a.Cents + b", StringComparison.Ordinal) + 8)?.Signature);
+        // Attributes: one the compiler reads says what it does; one of a library is its type.
+        string marked = "import System;\n\n[Inline]\nTwice(i32 x) : i32 => x * 2;\n[FriendOf(Other)]\npublic class Mine { }\npublic class Other { }\n";
+        var attributed = workspace.Analyze(new SourceText(marked, "attributes.ant"));
+        Check("the attributes' program has no problems", attributed.Problems.Count == 0, string.Join("; ", attributed.Problems.Select(p => $"{p.Line}:{p.Column} {p.Message}")));
+        hover = service.Hover(attributed, marked.IndexOf("Inline", StringComparison.Ordinal) + 2);
+        Check("hover on `[Inline]`: what it does, and the reference", hover?.Signature == "[Inline]" && hover.Doc?.Contains("reference/attributes", StringComparison.Ordinal) == true, $"{hover?.Signature} / {hover?.Doc}");
+        hover = service.Hover(attributed, marked.IndexOf("FriendOf", StringComparison.Ordinal) + 2);
+        Check("hover on `[FriendOf(…)]`: its type", hover?.Signature == "public final attribute FriendOf" && hover.Doc?.Contains("friends", StringComparison.Ordinal) == true, $"{hover?.Signature} / {hover?.Doc}");
         // Semantic tokens: every name with what it is (library types too).
         SemanticToken? TokenAt(string marker, int delta = 0)
         {
