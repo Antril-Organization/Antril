@@ -990,6 +990,38 @@ namespace Antril.Binding
             return false;
         }
 
+        /// <summary>
+        /// The interfaces <paramref name="type"/> implements, with its arguments: its own, its base classes', and those
+        /// they extend (<c>List&lt;i32&gt;</c> gives <c>IIterable&lt;i32&gt;</c>). An interface gives itself first.
+        /// </summary>
+        internal IEnumerable<H.NamedType> InterfacesOf(H.HirType type)
+        {
+            if (MemberSymbolOf(type) is not { } symbol)
+                yield break;
+            var seen = new HashSet<H.NamedType>();
+            IEnumerable<H.NamedType> Up(H.NamedType iface)
+            {
+                if (!seen.Add(iface))
+                    yield break;
+                yield return iface;
+                if (SymbolOf(iface) is { } of)
+                    foreach (var extended in of.Interfaces)
+                        foreach (var found in Up((H.NamedType)extended.Substitute(iface.Arguments)))
+                            yield return found;
+            }
+            if (symbol.IsInterface && type is H.NamedType self)
+            {
+                foreach (var found in Up(self))
+                    yield return found;
+                yield break;
+            }
+            var arguments = type is H.NamedType n ? n.Arguments : [];
+            foreach (var (t, a) in symbol.Chain())
+                foreach (var implemented in t.Interfaces)
+                    foreach (var found in Up((H.NamedType)implemented.Substitute([.. a.Select(x => x.Substitute(arguments))])))
+                        yield return found;
+        }
+
         /// <summary>Whether interface <paramref name="type"/> is <paramref name="iface"/> or extends it.</summary>
         private bool Extends(H.NamedType type, H.NamedType iface)
         {
@@ -2830,10 +2862,21 @@ namespace Antril.Binding
                     if (!method.IsAbstract)
                         continue; // A default method: the implementer may leave it to the interface.
                     var parameters = method.Parameters.Select(p => Self(p.Substitute(arguments))).ToArray();
-                    bool found = type.Chain().Any(c => c.Type.Methods.TryGetValue(method.Name, out var list)
-                        && list.Any(m => m.IsStatic == method.IsStatic && m.Parameters.Select(p => Self(p.Substitute(c.Arguments))).SequenceEqual(parameters)));
-                    if (!found)
+                    var matching = type.Chain().SelectMany(c => c.Type.Methods.TryGetValue(method.Name, out var list)
+                        ? list.Where(m => m.IsStatic == method.IsStatic && m.Parameters.Select(p => Self(p.Substitute(c.Arguments))).SequenceEqual(parameters))
+                            .Select(m => (Method: m, Result: Self(m.Result.Substitute(c.Arguments))))
+                        : []).FirstOrDefault();
+                    if (matching.Method is null)
+                    {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}` but has no {(method.IsStatic ? "static " : "")}`{method.Name}({string.Join(", ", parameters.Select(p => Shown(p)))})`", type.Scope.Source, declaration.NameSpan);
+                        continue;
+                    }
+                    // The result is the interface's, or (for an interface's result) a type that implements it: `Iterator() :
+                    // ListIterator<T>` gives `IIterable<T>`'s `Iterator() : IIterator<T>`, boxed on the way through the interface.
+                    var wanted = Self(method.Result.Substitute(arguments));
+                    if (matching.Result != wanted && !(wanted is H.NamedType iface2 && SymbolOf(iface2) is { IsInterface: true } && Implements(matching.Result, iface2, _ => [])))
+                        Error("AN1045", $"`{type.Name}` implements `{symbol.Name}`: its `{method.Name}` gives `{Shown(matching.Result)}`, where the interface's gives `{Shown(wanted)}` (or a type that implements it)",
+                            type.Scope.Source, matching.Method.Owner == type && matching.Method.NameSpan.Length > 0 ? matching.Method.NameSpan : declaration.NameSpan);
                 }
                 foreach (var (symbol, property, arguments) in InterfaceProperties(iface))
                 {
