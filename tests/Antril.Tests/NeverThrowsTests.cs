@@ -9,7 +9,8 @@ namespace Antril.Tests;
 /// Whatever is written, the toolchain answers with diagnostics, never with an exception: programs that use generics,
 /// `is` on `any?`, interfaces, lambdas and switches, and every program made from them by one slip (a token left out,
 /// written twice or replaced by `;`), are compiled; those that compile are linked with System.Core, lowered and checked
-/// as larva builds them. An exception out of any of these steps, or an internal error said as a diagnostic, fails.
+/// as larva builds them. An exception out of any of these steps, an internal error said as a diagnostic, or a message that
+/// shows a type that could not be worked out (`?`), fails.
 /// </summary>
 public sealed class NeverThrowsTests : CheckedTest
 {
@@ -115,6 +116,8 @@ public sealed class NeverThrowsTests : CheckedTest
         }
         if (compiled.Diagnostics.FirstOrDefault(d => d.Message.Contains("internal error", StringComparison.Ordinal)) is { } said)
             return $"the compiler said an internal error: {said}";
+        if (compiled.Diagnostics.FirstOrDefault(d => d.Message.Contains("`?`", StringComparison.Ordinal) || d.Message.Contains('\u0001')) is { } unknown)
+            return $"a message shows a type that could not be worked out: {unknown}";
         if (!compiled.Success)
             return null;
         LoweringResult? lowered;

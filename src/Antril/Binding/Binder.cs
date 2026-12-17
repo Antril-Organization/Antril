@@ -1403,7 +1403,7 @@ namespace Antril.Binding
                             scope.Source, syntax.Span);
                     return ResolveType(reference.Target, scope, bag, record) is { } referenced ? new H.ReferenceType(referenced, reference.Mutable) : null;
             }
-            bag.Error("AN1017", "unsupported type", scope.Source, syntax.Span);
+            bag.Error("AN1017", $"`{scope.Source[syntax.Span]}` cannot be written as a type here", scope.Source, syntax.Span);
             return null;
         }
 

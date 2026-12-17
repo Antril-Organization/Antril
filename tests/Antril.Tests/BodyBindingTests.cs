@@ -164,6 +164,11 @@ public sealed class BodyBindingTests : CheckedTest
             ("G(i32 a, i32 b) { } F() { G(1); }", "AN2056", "`G` takes 2 arguments, not 1", "a real plural"),
             ("Pick(i32 a, str b) { } Pick(bool a, bool b) { } F() { Pick(\"x\", 1); }", "AN2057",
                 "no `Pick` takes (str, i32): `Pick(i32 a, str b)`: argument 1 is a `str`, not a `i32`; `Pick(bool a, bool b)`: argument 1 is a `str`, not a `bool`", "overloads, each with the argument it does not take"),
+            ("F() : i32 { return; }", "AN2008", "`return` needs a value here: this function returns a `i32`", "a bare return in a function with a result"),
+            ("F() { return 1; }", "AN2009", "this function returns nothing: drop the value, or declare what it returns (`F() : T`)", "a value returned by a function without a result"),
+            ("F() { i32 x = 1; delete x; }", "AN2012", "`delete` frees an object, not a `i32`", "delete of a number"),
+            ("F(i32[] a) : i32 => a[\"x\"];", "AN2044", "an index is an integer, not a `str`", "an index that is a string"),
+            ("F(bool b) : i32 { if (b) { return 1; } }", "AN2001", "the end of its body is reached without a `return`", "a path without return"),
         ];
         foreach (var (source, code, says, what) in cases)
         {
@@ -172,6 +177,19 @@ public sealed class BodyBindingTests : CheckedTest
             bool guessed = all.Contains("did you mean", StringComparison.Ordinal);
             Check($"{code}: {what}", result.Diagnostics.Any(d => d.Code == code) && all.Contains(says, StringComparison.Ordinal)
                 && (says.Contains("did you mean", StringComparison.Ordinal) || !guessed), all);
+        }
+        // A type that could not be worked out is never shown (`?`), nor taken for `i32`: what follows from it is not said again.
+        foreach (var (source, what) in new[]
+        {
+            ("F() { List<Nope> items = new List<Nope>(); items.Add(1); }", "a list of an unknown type, then a call on it"),
+            ("F() { Nope[] items = new Nope[2]; i32 n = items[0]; }", "an array of an unknown type, then an element of it"),
+            ("F(Nope n) : i32 => n + 1;", "a parameter of an unknown type, in an operation"),
+        })
+        {
+            var result = ProgramRun.Compile("import System.Collections;\n" + source);
+            string all = ProgramRun.Said(result);
+            Check($"only the unknown type is said: {what}", result.Diagnostics.All(d => d.Code == "AN1014") && !all.Contains("`?`", StringComparison.Ordinal)
+                && !all.Contains('\u0001') && !all.Contains("could not be worked out", StringComparison.Ordinal), all);
         }
     }
 
