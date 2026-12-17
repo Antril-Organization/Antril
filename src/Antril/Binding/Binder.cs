@@ -1402,7 +1402,16 @@ namespace Antril.Binding
                     if (named.Name.Parts is ["str"] && named.Arguments.Length == 0)
                         return StringType;
                     if (type.IsPrimitive && named.Arguments.Length == 0)
+                    {
+                        // D9: `Int32` holds i32's static members (`Int32.Parse`, `Int32.MaxValue`); the type is written `i32`.
+                        string keyword = Shown(type.Type);
+                        if (record && named.Name.Span.Length > 0 && keyword != named.Name.ToString())
+                        {
+                            bag.Warning("AN1435", $"`{named.Name}` holds the static members of `{keyword}`: the type is written `{keyword}`", scope.Source, named.Span);
+                            bag.Fix($"Write `{keyword}`", named.Span, keyword);
+                        }
                         return type.Type;
+                    }
                     var arguments = new H.HirType[named.Arguments.Length];
                     for (int a = 0; a < arguments.Length; a++)
                     {
