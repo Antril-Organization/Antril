@@ -44,4 +44,15 @@ public sealed class StaticMemberTests : CheckedTest
         var said = compiled.Diagnostics.Where(d => d.Code == "AN1434").Select(d => d.ToString()).ToList();
         Check("no AN1434 in System.Core", said.Count == 0, $"{said.Count}: " + string.Join("\n", said.Take(10)));
     }
+
+    [Fact]
+    public void The_fix_takes_out_the_modifier_and_not_the_word_in_a_comment()
+    {
+        const string Source = "public static class Notes { public: /* static note */ static F() : i32 => 1; }\nMain() { Console.WriteLine(Notes.F()); }";
+        var said = ProgramRun.Compile(Source).Diagnostics.Where(d => d.Code == "AN1434").ToList();
+        Check("one warning", said.Count == 1, string.Join("; ", said));
+        var fix = said[0].Fixes.Single();
+        string text = ("import System;\n" + Source).Remove(fix.Span.Start, fix.Span.Length);
+        Check("the comment stays", text.Contains("/* static note */ F() : i32"), text);
+    }
 }

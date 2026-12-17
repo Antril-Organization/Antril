@@ -53,4 +53,37 @@ public sealed class ApiRuleTests : CheckedTest
         Check("TryGet with a fallback, Exists and a dictionary's slots are not there", !compiled.Success
             && said.Contains("`TryGet` takes 1 argument, not 2") && said.Contains("Exists") && said.Contains("Slots"), said);
     }
+
+    [Fact]
+    public void An_infinite_wait_does_not_end_by_itself()
+    {
+        string printed = ProgramRun.Prints("""
+            import System.Threading;
+            import System.Threading.Tasks;
+            Main()
+            {
+                ManualResetEvent manual = new ManualResetEvent(false);
+                AutoResetEvent auto = new AutoResetEvent(false);
+                SemaphoreSlim permits = new SemaphoreSlim(0);
+                AtomicI32 step = new AtomicI32(0);
+                Thread waiter = new Thread(() =>
+                {
+                    if (manual.WaitOne(TimeSpan.Infinite)) step.Increment();
+                    if (auto.WaitOne(TimeSpan.Infinite)) step.Increment();
+                    if (permits.Wait(TimeSpan.Infinite)) step.Increment();
+                });
+                waiter.Start();
+                TimeSpan little = TimeSpan.FromMilliseconds((i64)30);
+                Thread.Sleep(little); str seen = "" + step.Load();
+                manual.Set(); Thread.Sleep(little); seen = seen + step.Load();
+                auto.Set(); Thread.Sleep(little); seen = seen + step.Load();
+                permits.Release(1); bool ended = waiter.Join(TimeSpan.Infinite); seen = seen + step.Load();
+                Console.WriteLine(seen + " " + ended);
+                Task never = Task.Delay(TimeSpan.Infinite);
+                Task.Delay(little).Wait();
+                Console.WriteLine(never.IsCompleted);
+            }
+            """);
+        Check("events, semaphores and Join wait for what they wait for; Task.Delay(TimeSpan.Infinite) is never done", printed == "0123 true\nfalse\n", printed);
+    }
 }

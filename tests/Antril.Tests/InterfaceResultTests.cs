@@ -76,4 +76,42 @@ public sealed unsafe class InterfaceResultTests : CheckedTest
         var said = compiled.Diagnostics.Where(d => d.Code == "AN1045").ToList();
         Check("AN1045 names both results", said.Count == 1 && said[0].Message.Contains("its `Steps` gives `str`, where the interface's gives `i32`"), ProgramRun.Said(compiled));
     }
+
+    [Fact]
+    public void A_type_parameters_result_is_not_the_interfaces()
+    {
+        var compiled = ProgramRun.Compile("""
+            public interface IResult { Code() : i32; }
+            public interface IFactory { Make() : IResult; }
+            public class Factory<T : IResult> : IFactory { T made; public: new(T made) { this.made = made; } Make() : T => made; }
+            Main() { }
+            """);
+        Check("AN1045: a T converts to no interface, whatever its constraints", compiled.Diagnostics.Any(d => d.Code == "AN1045"), ProgramRun.Said(compiled));
+    }
+
+    [Fact]
+    public void A_method_with_an_unrelated_result_leaves_the_interfaces_default()
+    {
+        string printed = ProgramRun.Prints("""
+            public interface IBar { N() : i32; }
+            public class Good : IBar { public: new() { } N() : i32 => 1; }
+            public class Unrelated { public: new() { } }
+            public interface IFoo { Make() : IBar => new Good(); }
+            public class Foo : IFoo { public: new() { } Make() : Unrelated => new Unrelated(); }
+            Main() { IFoo f = new Foo(); Console.WriteLine(f.Make().N()); }
+            """);
+        Check("an Unrelated is not an IBar: the default runs", printed == "1\n", printed);
+    }
+
+    [Fact]
+    public void An_interface_implemented_twice_leaves_T_to_the_other_arguments()
+    {
+        string printed = ProgramRun.Prints("""
+            public interface I<T> { }
+            public class X : I<i32>, I<bool> { public: new() { } }
+            public static class Calls { public: F<T>(I<T> x, T y) : str => typeof(T).Name; }
+            Main() { Console.WriteLine(Calls.F(new X(), true) + " " + Calls.F(new X(), 3)); }
+            """);
+        Check("T is bool, then i32, whatever the order of the interfaces", printed == "Boolean Int32\n", printed);
+    }
 }

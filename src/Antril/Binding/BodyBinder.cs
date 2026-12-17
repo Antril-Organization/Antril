@@ -2993,8 +2993,9 @@ namespace Antril.Binding
                         Infer(p.Arguments[i], an.Arguments[i], inferred, owner);
                     return;
                 case H.NamedType p when binder.SymbolOf(p) is { IsInterface: true }
-                    && binder.InterfacesOf(argument).FirstOrDefault(i => i.Type == p.Type && i.Arguments.Length == p.Arguments.Length) is { } implemented:
-                    // A type against `IIterable<T>`: T from the interface as the type implements it (`List<i32>` gives i32).
+                    && binder.InterfacesOf(argument).Where(i => i.Type == p.Type && i.Arguments.Length == p.Arguments.Length).Take(2).ToArray() is [var implemented]:
+                    // A type against `IIterable<T>`: T from the interface as the type implements it (`List<i32>` gives i32). One that
+                    // implements it twice (`I<i32>, I<bool>`) says nothing: the other arguments, or the call, say which.
                     for (int i = 0; i < p.Arguments.Length; i++)
                         Infer(p.Arguments[i], implemented.Arguments[i], inferred, owner);
                     return;

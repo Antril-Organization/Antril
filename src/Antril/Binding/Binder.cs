@@ -152,12 +152,16 @@ namespace Antril.Binding
         {
             if (!owner.IsStatic || owner.IsModule || owner.IsExtension || (modifiers & Modifiers.Static) == 0 || end <= start || end > source.Text.Length)
                 return;
-            var word = System.Text.RegularExpressions.Regex.Match(source.Text[start..end], @"\bstatic\b[ \t]*");
-            if (!word.Success)
+            // The modifier itself: not the word in a comment or in an attribute's text.
+            var word = Lexer.Tokenize(new SourceText(source.Text[start..end]), new DiagnosticBag()).FirstOrDefault(t => t.Kind == TokenKind.Static);
+            if (word.Kind != TokenKind.Static)
                 return;
-            var span = new TextSpan(start + word.Index, "static".Length);
+            var span = new TextSpan(start + word.Span.Start, word.Span.Length);
+            int after = span.End;
+            while (after < end && source.Text[after] is (' ' or '\t'))
+                after++;
             Diagnostics.Warning("AN1434", $"`{name}` is a member of the static class `{owner.Name}`, static already: `static` is not written there", source, span);
-            Diagnostics.Fix("Take out `static`", new TextSpan(start + word.Index, word.Length), "");
+            Diagnostics.Fix("Take out `static`", new TextSpan(span.Start, after - span.Start), "");
         }
 
         public H.HirAssembly Bind(Dictionary<string, long> timings)
@@ -1437,7 +1441,10 @@ namespace Antril.Binding
                     {
                         // D9: `Int32` holds i32's static members (`Int32.Parse`, `Int32.MaxValue`); the type is written `i32`.
                         string keyword = Shown(type.Type);
-                        if (record && named.Name.Span.Length > 0 && keyword != named.Name.ToString())
+                        // A `derive` member's copy has the types its user wrote, whose places are in the user's file, not in this
+                        // one: they are warned where they are written.
+                        string name = named.Name.ToString();
+                        if (record && named.Name.Span.Length > 0 && keyword != name && named.Name.Span.End <= scope.Source.Text.Length && scope.Source[named.Name.Span] == name)
                         {
                             bag.Warning("AN1435", $"`{named.Name}` holds the static members of `{keyword}`: the type is written `{keyword}`", scope.Source, named.Span);
                             bag.Fix($"Write `{keyword}`", named.Span, keyword);
@@ -2872,7 +2879,8 @@ namespace Antril.Binding
                         continue;
                     }
                     // The result is the interface's, or (for an interface's result) a type that implements it: `Iterator() :
-                    // ListIterator<T>` gives `IIterable<T>`'s `Iterator() : IIterator<T>`, boxed on the way through the interface.
+                    // ListIterator<T>` gives `IIterable<T>`'s `Iterator() : IIterator<T>`, boxed on the way through the interface. Not a `T : IIterator<…>`:
+                    // a type parameter's value converts to no interface, here or anywhere.
                     var wanted = Self(method.Result.Substitute(arguments));
                     if (matching.Result != wanted && !(wanted is H.NamedType iface2 && SymbolOf(iface2) is { IsInterface: true } && Implements(matching.Result, iface2, _ => [])))
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}`: its `{method.Name}` gives `{Shown(matching.Result)}`, where the interface's gives `{Shown(wanted)}` (or a type that implements it)",

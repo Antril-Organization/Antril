@@ -48,4 +48,15 @@ public sealed class CoreTypeNameTests : CheckedTest
         var said = compiled.Diagnostics.Where(d => d.Code == "AN1435").Select(d => d.ToString()).ToList();
         Check("no AN1435 in System.Core", said.Count == 0, $"{said.Count}: " + string.Join("\n", said.Take(10)));
     }
+
+    [Fact]
+    public void A_derived_member_is_warned_where_the_type_is_written()
+    {
+        const string Source = "public interface I<T> { derive Echo(T x) : T { return x; } }\npublic class C : I<Int32> { public: new() { } }\nMain() { Console.WriteLine(new C().Echo(4)); }";
+        var compiled = ProgramRun.Compile(Source);
+        var said = compiled.Diagnostics.Where(d => d.Code == "AN1435").ToList();
+        string text = "import System;\n" + Source;
+        Check("it compiles", compiled.Success, ProgramRun.Said(compiled));
+        Check("every fix is on a written Int32", said.Count > 0 && said.SelectMany(d => d.Fixes).All(f => text.Substring(f.Span.Start, f.Span.Length) == "Int32"), string.Join("; ", said));
+    }
 }
