@@ -3847,11 +3847,22 @@ namespace Antril.Binding
                 if (!ordered && type is not H.NullableType && RecordOf(type) is { } record)
                     return RecordEquality(op, a, b, record, binary.Span);
                 if (!ordered && type is H.NullableType && RecordOf(type) is not null)
-                    return Failed("AN2134", $"`{Symbol(op)}` on a nullable record: test for null first, then compare the values", binary.Span);
+                {
+                    // A nullable record: null equal to null, else the records field by field (not the same object).
+                    var equal = MembersEqual(a, b, binary.Span);
+                    return op == BinaryOperator.Equal ? equal : new H.UnaryExpr(H.UnaryOp.Not, equal, H.HirType.Bool);
+                }
                 if (!ordered && (IsReference(type) || type is H.ArrayType || type is H.NullableType { Inner: var held } && (IsReference(held) || held is H.ArrayType)))
                     return new H.BinaryExpr(Hir(op), a, b, H.HirType.Bool);
                 if (!ordered && !IsNumeric(type) && !isEnum && type != H.HirType.Bool)
-                    return Failed("AN2077", $"`{Symbol(op)}` on `{Show(type)}` comes in a later phase of the new compiler (objects compare with `is` patterns for now)", binary.Span);
+                {
+                    // Values, tuples and `T?` of them (D3): field by field, a declared `op ==` where a field has one, null
+                    // equal to null.
+                    if (!Structural(type))
+                        return Failed("AN2077", $"`{Symbol(op)}` cannot compare a `{Show(type)}`: it compares numbers, bools, characters, strings, enums, values, tuples and objects", binary.Span);
+                    var same = MembersEqual(a, b, binary.Span);
+                    return op == BinaryOperator.Equal ? same : new H.UnaryExpr(H.UnaryOp.Not, same, H.HirType.Bool);
+                }
                 return new H.BinaryExpr(Hir(op), a, b, H.HirType.Bool);
             }
             bool bitwise = op is BinaryOperator.And or BinaryOperator.Or or BinaryOperator.Xor;
@@ -5062,6 +5073,14 @@ namespace Antril.Binding
         }
 
         /// <summary>The record (a `record class` or `record value`) a type is, or null (a nullable record counts).</summary>
+        /// <summary>Whether <c>==</c> compares a type field by field: a value (a tuple), or a <c>T?</c> of a value, a number, an enum, a bool or a type parameter.</summary>
+        private bool Structural(H.HirType type)
+        {
+            var inner = type is H.NullableType n ? n.Inner : type;
+            return inner is H.NamedType && binder.SymbolOf(inner) is { IsStruct: true } || RecordOf(inner) is not null
+                || type is H.NullableType && (inner is H.PrimitiveType or H.GenericParamType || binder.SymbolOf(inner) is { IsEnum: true });
+        }
+
         private TypeSymbol? RecordOf(H.HirType type)
         {
             var inner = type is H.NullableType n ? n.Inner : type;
@@ -5154,6 +5173,9 @@ namespace Antril.Binding
                 return RecordEquality(BinaryOperator.Equal, a, b, record, span);
             if (type is H.NamedType && DeclaredBinary(BinaryOperator.Equal, a, b) is { } declared)
                 return declared;
+            // A value without `op ==` (a tuple too): field by field.
+            if (type is H.NamedType && binder.SymbolOf(type) is { IsStruct: true, IsEnum: false } value)
+                return RecordEquality(BinaryOperator.Equal, a, b, value, span);
             if (binder.StringSymbol is { } text && type == binder.StringType && Strings(BinaryOperator.Equal, a, b, text, span) is { } same)
                 return same;
             // A type parameter: the given type's own Equals when it has one (`Records.Same`).
