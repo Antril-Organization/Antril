@@ -90,3 +90,114 @@ jobs:
         with:
           path: ${{ runner.temp }}/bench
           key: antril-bench-${{ github.run_id }}
+
+  # The same tests on Linux and macOS (B5): tests that run Windows code in their own process (the JIT, the x64 back end)
+  # skip themselves there. Not required checks yet: each becomes one once it passes.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Antril
+      # Larva, Antril and Nest side by side, as their builds expect them; each on the branch of the same name when it
+      # has one (a change that spans repositories is tested together), else on prod.
+      - name: Sibling branches
+        id: siblings
+        shell: bash
+        run: |
+          branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          pick() { if git ls-remote --exit-code --heads "https://github.com/Antril-Organization/$1" "$branch" >/dev/null 2>&1; then echo "$branch"; else echo prod; fi; }
+          for repo in Larva Antril Nest; do echo "$(echo $repo | tr A-Z a-z)=$(pick $repo)" >> "$GITHUB_OUTPUT"; done
+      - uses: actions/checkout@v4
+        with:
+          repository: Antril-Organization/Larva
+          ref: ${{ steps.siblings.outputs.larva }}
+          path: Larva
+      - uses: actions/checkout@v4
+        with:
+          repository: Antril-Organization/Nest
+          ref: ${{ steps.siblings.outputs.nest }}
+          path: Nest
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # What LLVM's shared library needs (libz3, libxml2) and the C compiler that links Linux programs.
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y build-essential libz3-4 libxml2
+      # How long each test took the last time, so the shards are balanced (each run saves its own).
+      - name: Durations of the last run
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: antril-test-timings-linux-${{ github.run_id }}
+          restore-keys: antril-test-timings-linux-
+      - name: Tests, with Nest's end to end (Nest is next to it)
+        # In the repository's folder: its global.json picks the test platform. The suite runs one test at a time per process
+        # (process-global runtime and console), so it runs as four processes side by side, one per core of the runner.
+        working-directory: Antril
+        shell: pwsh
+        run: ../Larva/tools/test-sharded.ps1 tests/Antril.Tests -Shards 4 -Configuration Debug -Results "${{ runner.temp }}/antril-tests" -Timings "${{ runner.temp }}/test-timings/Antril.Tests.json"
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antril-test-reports-linux
+          path: ${{ runner.temp }}/antril-tests
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Antril
+      # Larva, Antril and Nest side by side, as their builds expect them; each on the branch of the same name when it
+      # has one (a change that spans repositories is tested together), else on prod.
+      - name: Sibling branches
+        id: siblings
+        shell: bash
+        run: |
+          branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          pick() { if git ls-remote --exit-code --heads "https://github.com/Antril-Organization/$1" "$branch" >/dev/null 2>&1; then echo "$branch"; else echo prod; fi; }
+          for repo in Larva Antril Nest; do echo "$(echo $repo | tr A-Z a-z)=$(pick $repo)" >> "$GITHUB_OUTPUT"; done
+      - uses: actions/checkout@v4
+        with:
+          repository: Antril-Organization/Larva
+          ref: ${{ steps.siblings.outputs.larva }}
+          path: Larva
+      - uses: actions/checkout@v4
+        with:
+          repository: Antril-Organization/Nest
+          ref: ${{ steps.siblings.outputs.nest }}
+          path: Nest
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      # How long each test took the last time, so the shards are balanced (each run saves its own).
+      - name: Durations of the last run
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/test-timings
+          key: antril-test-timings-macos-${{ github.run_id }}
+          restore-keys: antril-test-timings-macos-
+      - name: Tests, with Nest's end to end (Nest is next to it)
+        # In the repository's folder: its global.json picks the test platform. The suite runs one test at a time per process
+        # (process-global runtime and console), so it runs as four processes side by side, one per core of the runner.
+        working-directory: Antril
+        shell: pwsh
+        run: ../Larva/tools/test-sharded.ps1 tests/Antril.Tests -Shards 4 -Configuration Debug -Results "${{ runner.temp }}/antril-tests" -Timings "${{ runner.temp }}/test-timings/Antril.Tests.json"
+      - name: Test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: antril-test-reports-macos
+          path: ${{ runner.temp }}/antril-tests
+          if-no-files-found: ignore
