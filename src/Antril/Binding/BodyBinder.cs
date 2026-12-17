@@ -225,7 +225,7 @@ namespace Antril.Binding
         private string Show(H.HirType type) => HasError(type) ? Unknown : binder.Shown(type, OwnGeneric);
 
         /// <summary>The type, or one in it (`List<…>`, `…[]`, `…?`), could not be worked out.</summary>
-        private static bool HasError(H.HirType type) => type switch
+        internal static bool HasError(H.HirType type) => type switch
         {
             _ when IsError(type) => true,
             H.NamedType n => n.Arguments.Any(HasError),
