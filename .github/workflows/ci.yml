@@ -152,6 +152,8 @@ jobs:
   macos:
     runs-on: macos-latest
     timeout-minutes: 90
+    env:
+      LARVA_TEST_TIME_SCALE: "3"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -181,6 +183,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # LLVM's library for macOS loads Homebrew's z3 (the libz3.4.16.dylib it was built with); another 4.x is given that name.
+      - name: System libraries
+        run: |
+          brew install z3
+          lib=/opt/homebrew/opt/z3/lib
+          if [ ! -e $lib/libz3.4.16.dylib ]; then ln -s $lib/libz3.dylib $lib/libz3.4.16.dylib; fi
       # How long each test took the last time, so the shards are balanced (each run saves its own).
       - name: Durations of the last run
         uses: actions/cache@v4

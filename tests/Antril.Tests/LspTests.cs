@@ -60,12 +60,15 @@ public sealed class LspTests(QueenProject project) : CheckedTest, IClassFixture<
         string queenPath = project.QueenPath;
         if (Platform.Backend != "x64")
         {
-            // x64 makes Windows code: elsewhere the same project, built with LLVM.
-            queenPath = Path.Combine(Path.GetDirectoryName(queenPath)!, "native.queen");
+            // x64 makes Windows code: elsewhere the same project, beside it, built with LLVM.
+            string folder = Path.Combine(root, "app-" + Platform.Backend);
+            Directory.CreateDirectory(folder);
+            queenPath = Path.Combine(folder, "project.queen");
+            File.WriteAllText(Path.Combine(folder, "main.ant"), QueenProject.Main);
             File.WriteAllText(queenPath, QueenProject.Queen.Replace("backend: x64", "backend: " + Platform.Backend));
         }
         var (buildCode, buildText) = Larva("build", queenPath);
-        string exe = Path.Combine(root, "app", "out", "App.exe");
+        string exe = Path.Combine(Path.GetDirectoryName(queenPath)!, "out", "App.exe");
         Check("larva build App.queen takes backend, optimization and output from BUILD", buildCode == 0 && File.Exists(exe) && buildText.Contains(Platform.Backend), buildText.Trim());
         if (File.Exists(exe))
             Check("…and the program runs with the assembly: library → 42", Output(exe) == "42", Output(exe));
