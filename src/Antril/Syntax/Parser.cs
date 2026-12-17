@@ -1456,7 +1456,9 @@ namespace Antril.Syntax
                         Next();
                     type = new ArrayTypeSyntax(type, rank, From(start));
                 }
-                else if (At(TokenKind.Question) && type is not NullableTypeSyntax && typePatterns == 0)
+                // In a pattern `?` is the conditional, unless an array of it follows (`x is i32?[] n`; `x is T ? [] : [1]` stays one).
+                else if (At(TokenKind.Question) && type is not NullableTypeSyntax
+                    && (typePatterns == 0 || Peek(1).Kind == TokenKind.OpenBracket && Peek(2).Kind == TokenKind.CloseBracket && Peek(3).Kind != TokenKind.Colon))
                 {
                     Next();
                     type = new NullableTypeSyntax(type, From(start));
