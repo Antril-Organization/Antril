@@ -1446,7 +1446,12 @@ namespace Antril.Binding
                 return Failed("AN2031", $"`{name.Name}` is a function: call it with `{name.Name}(…)`", name.Span);
             if (binder.FindType(new QualifiedName([name.Name], name.Span), scope) is not null)
                 return Failed("AN2032", $"`{name.Name}` is a type, not a value", name.Span);
-            return Failed("AN2033", $"unknown name `{name.Name}`" + Suggestions.DidYouMean(name.Name, NamesInScope()), name.Span);
+            // A type of a namespace not imported (`Console` without `import System;`): said, with the import as a fix.
+            var homes = binder.NamespacesOf(name.Name, scope);
+            var failed = Failed("AN2033", $"unknown name `{name.Name}`" + Suggestions.First(Suggestions.DidYouMean(name.Name, NamesInScope()), Binder.InNamespaces(homes)), name.Span);
+            if (!speculative && bag.Count > 0 && bag[^1].Code == "AN2033")
+                Binder.ImportFixes(homes, source, bag);
+            return failed;
         }
 
         private H.Expr FieldAccess(H.Expr? instance, FieldSymbol field, TextSpan span, H.HirType[]? arguments = null)

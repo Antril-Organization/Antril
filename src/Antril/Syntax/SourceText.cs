@@ -87,9 +87,21 @@ namespace Antril.Syntax
 
     public enum DiagnosticSeverity : byte { Error, Warning }
 
+    /// <summary>Another place a diagnostic is about (the `{` a missing `}` closes), with what it is there.</summary>
+    public sealed record RelatedPlace(TextSpan Span, string Message);
+
+    /// <summary>An edit that fixes what a diagnostic says: <see cref="Text"/> in place of <see cref="Span"/> (an editor's quick fix).</summary>
+    public sealed record SuggestedFix(string Title, TextSpan Span, string Text);
+
     public sealed record Diagnostic(DiagnosticSeverity Severity, string Code, string Message, SourceText Source, TextSpan Span)
     {
         public bool IsError => Severity == DiagnosticSeverity.Error;
+
+        /// <summary>Other places of the same file the diagnostic is about.</summary>
+        public IReadOnlyList<RelatedPlace> Related { get; init; } = [];
+
+        /// <summary>The edits that fix it, the likeliest first.</summary>
+        public IReadOnlyList<SuggestedFix> Fixes { get; init; } = [];
 
         public override string ToString()
         {
@@ -100,12 +112,48 @@ namespace Antril.Syntax
     }
 
     /// <summary>Diagnostics in the order they were reported. Not thread-safe: each file reports into its own bag.</summary>
-    public sealed class DiagnosticBag : List<Diagnostic>
+    public sealed partial class DiagnosticBag : List<Diagnostic>
     {
         public bool HasErrors => this.Any(d => d.IsError);
 
         public void Error(string code, string message, SourceText source, TextSpan span) =>
-            Add(new Diagnostic(DiagnosticSeverity.Error, code, message, source, span));
+            Add(Suggested(new Diagnostic(DiagnosticSeverity.Error, code, message, source, span)));
+
+        /// <summary>A fix of the diagnostic reported last.</summary>
+        public void Fix(string title, TextSpan span, string text)
+        {
+            if (Count > 0)
+                this[^1] = this[^1] with { Fixes = [.. this[^1].Fixes, new SuggestedFix(title, span, text)] };
+        }
+
+        /// <summary>Another place the diagnostic reported last is about.</summary>
+        public void Relate(TextSpan span, string message)
+        {
+            if (Count > 0)
+                this[^1] = this[^1] with { Related = [.. this[^1].Related, new RelatedPlace(span, message)] };
+        }
+
+        /// <summary>
+        /// A message that names the name to write (": did you mean `Count`?", ": Antril writes `i32`") fixes itself: that
+        /// name in place of the one at the diagnostic's place.
+        /// </summary>
+        private static Diagnostic Suggested(Diagnostic diagnostic)
+        {
+            var match = SuggestedName().Match(diagnostic.Message);
+            if (!match.Success || diagnostic.Span.Start >= diagnostic.Source.Text.Length)
+                return diagnostic;
+            string text = diagnostic.Source.Text;
+            int end = diagnostic.Span.Start;
+            while (end < text.Length && end < diagnostic.Span.End && (char.IsLetterOrDigit(text[end]) || text[end] == '_'))
+                end++;
+            if (end == diagnostic.Span.Start)
+                return diagnostic;
+            string name = match.Groups[1].Value;
+            return diagnostic with { Fixes = [new SuggestedFix($"Change to `{name}`", TextSpan.FromBounds(diagnostic.Span.Start, end), name)] };
+        }
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"(?:did you mean|Antril writes) `([A-Za-z_][A-Za-z0-9_]*)`")]
+        private static partial System.Text.RegularExpressions.Regex SuggestedName();
 
         public void Warning(string code, string message, SourceText source, TextSpan span) =>
             Add(new Diagnostic(DiagnosticSeverity.Warning, code, message, source, span));

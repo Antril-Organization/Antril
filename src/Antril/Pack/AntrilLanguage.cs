@@ -333,14 +333,33 @@ namespace Antril.Pack
             var diagnostics = new JsonArray();
             foreach (var problem in analysis.Problems)
             {
-                diagnostics.Add((JsonNode)new JsonObject
+                var diagnostic = new JsonObject
                 {
                     ["range"] = Range(problem.Line - 1, problem.Column - 1, problem.EndLine - 1, problem.EndColumn - 1),
                     ["severity"] = problem.Severity == ProblemSeverity.Error ? 1 : 2,
                     ["code"] = problem.Code,
                     ["source"] = "antril",
                     ["message"] = problem.Message,
-                });
+                };
+                // Where else it is about ("this `{` is not closed"), and its fixes: the editor sends them back with a code
+                // action request, which larva answers from them.
+                if (problem.Related.Count > 0)
+                    diagnostic["relatedInformation"] = new JsonArray([.. problem.Related.Select(r => (JsonNode)new JsonObject
+                    {
+                        ["location"] = new JsonObject { ["uri"] = uri, ["range"] = Range(r.Line - 1, r.Column - 1, r.EndLine - 1, r.EndColumn - 1) },
+                        ["message"] = r.Message,
+                    })]);
+                if (problem.Fixes.Count > 0)
+                    diagnostic["data"] = new JsonObject
+                    {
+                        ["fixes"] = new JsonArray([.. problem.Fixes.Select(f => (JsonNode)new JsonObject
+                        {
+                            ["title"] = f.Title,
+                            ["range"] = Range(f.Line - 1, f.Column - 1, f.EndLine - 1, f.EndColumn - 1),
+                            ["newText"] = f.Text,
+                        })]),
+                    };
+                diagnostics.Add((JsonNode)diagnostic);
             }
             return diagnostics;
         }

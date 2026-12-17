@@ -530,12 +530,12 @@ public sealed class ServicesTests : CheckedTest
         Check("the document analyzes without problems", analysis.Problems.Count == 0, string.Join("; ", analysis.Problems.Select(p => $"{p.Line}:{p.Column} {p.Message}")));
         int call = text.IndexOf("item.Total(10)", StringComparison.Ordinal) + 6;
         var hover = service.Hover(analysis, call);
-        Check("hover on `item.Total`: signature and doc", hover?.Signature == "Total(i32 tax) : i32" && hover.Doc == "The price with tax.", $"{hover?.Signature} / {hover?.Doc}");
+        Check("hover on `item.Total`: signature, the type it is in, and doc", hover?.Signature == "Total(i32 tax) : i32" && hover.Doc == "In class `Item`.\n\nThe price with tax.", $"{hover?.Signature} / {hover?.Doc}");
         var definition = service.Definition(analysis, call);
         Check("definition of `Total`: in this document", definition is { File: "shop.ant" } && text.Split('\n')[definition.Line - 1].Contains("Total(i32 tax)"), definition?.ToString());
         int local = text.IndexOf("total += item", StringComparison.Ordinal) + 1;
         hover = service.Hover(analysis, local);
-        Check("hover on the local `total`", hover?.Signature == "i32 total", hover?.Signature);
+        Check("hover on the local `total`: said to be one", hover?.Signature == "(local) i32 total", hover?.Signature);
         definition = service.Definition(analysis, local);
         Check("definition of `total`: its declaration", definition is { } d && text.Split('\n')[d.Line - 1].Contains("i32 total = 0;"), definition?.ToString());
         int typeName = text.IndexOf("List<Item> items", StringComparison.Ordinal) + 1;
@@ -552,10 +552,23 @@ public sealed class ServicesTests : CheckedTest
             signatures is null ? "none" : string.Join(" | ", signatures.Signatures.Select(s => s.Label)) + $" active {signatures.ActiveParameter}");
         int lambdaParameter = text.IndexOf("(a, b) => a - b", StringComparison.Ordinal) + "(a, b) => ".Length;
         hover = service.Hover(analysis, lambdaParameter);
-        Check("hover on a lambda's parameter: its inferred type", hover?.Signature == "i32 a", hover?.Signature);
+        Check("hover on a lambda's parameter: its inferred type", hover?.Signature == "(local) i32 a", hover?.Signature);
         int declared = text.IndexOf("Total(i32 tax)", StringComparison.Ordinal) + 1;
         hover = service.Hover(analysis, declared);
         Check("hover on a declaration's name", hover?.Signature == "Total(i32 tax) : i32", hover?.Signature);
+        // A keyword: what it does and the reference page that says more.
+        hover = service.Hover(analysis, text.IndexOf("import", StringComparison.Ordinal) + 2);
+        Check("hover on `import`: what it does, and a link", hover?.Signature == "import" && hover.Doc?.Contains("https://www.antril.org/docs/antril/reference/source-files", StringComparison.Ordinal) == true,
+            $"{hover?.Signature} / {hover?.Doc}");
+        // An extension's method, as it is called; a namespace's function, with its namespace.
+        string more = "import System;\nimport Util;\n\ninto namespace Util { ext(i32 n) { public: Twice() : i32 => n * 2; } }\nF() : i32 { i32 x = 3; return x.Twice(); }\n";
+        var other = workspace.Analyze(new SourceText(more, "ext.ant"));
+        hover = service.Hover(other, more.IndexOf("x.Twice", StringComparison.Ordinal) + 3);
+        Check("hover on an extension's method: called on an `i32`, without `static` or a receiver", hover?.Signature == "Twice() : i32" && hover.Doc == "Extends `i32`.",
+            $"{hover?.Signature} / {hover?.Doc}");
+        Check("the extension's program has no problems", other.Problems.Count == 0, string.Join("; ", other.Problems.Select(p => $"{p.Line}:{p.Column} {p.Message}")));
+        hover = service.Hover(other, more.IndexOf("return x", StringComparison.Ordinal) + 1);
+        Check("hover on `return`", hover?.Signature == "return" && hover.Doc?.Contains("reference/statements", StringComparison.Ordinal) == true, $"{hover?.Signature} / {hover?.Doc}");
         // Semantic tokens: every name with what it is (library types too).
         SemanticToken? TokenAt(string marker, int delta = 0)
         {

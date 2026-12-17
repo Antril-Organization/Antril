@@ -1196,6 +1196,48 @@ namespace Antril.Binding
         /// The names of the types a file can write without a namespace: those of its namespace and the ones around it, of
         /// the namespaces it imports, and the ones it imports by name (what "did you mean" offers).
         /// </summary>
+        /// <summary>The namespaces not imported here with a public type of that name (none when one is visible).</summary>
+        internal IReadOnlyList<string> NamespacesOf(string name, DeclarationScope scope)
+        {
+            var visible = new HashSet<string>(scope.Enclosing().Concat(scope.Imports), StringComparer.Ordinal);
+            return [.. Types.Values.Where(t => t.Name == name && t.Definition.Access == H.Access.Public && t.Namespace.Length > 0 && !visible.Contains(t.Namespace))
+                .Select(t => t.Namespace).Distinct().Order(StringComparer.Ordinal).Take(3)];
+        }
+
+        /// <summary>": it is in `System.Collections`: import it", for an unknown name found in namespaces not imported.</summary>
+        internal static string InNamespaces(IReadOnlyList<string> homes) => homes switch
+        {
+            [] => "",
+            [var one] => $": it is in `{one}`: import it",
+            _ => $": it is in {string.Join(", ", homes.Select(h => $"`{h}`"))}: import one",
+        };
+
+        /// <summary>
+        /// A fix per namespace: <c>import N;</c> after the file's last import at its top (else at its start), as the
+        /// diagnostic reported last.
+        /// </summary>
+        internal static void ImportFixes(IReadOnlyList<string> homes, SourceText source, DiagnosticBag bag)
+        {
+            if (homes.Count == 0)
+                return;
+            string text = source.Text;
+            int at = 0, line = 0;
+            while (line < text.Length)
+            {
+                int end = text.IndexOf('\n', line);
+                end = end < 0 ? text.Length : end + 1;
+                string written = text[line..end].Trim();
+                if (written.StartsWith("import ", StringComparison.Ordinal))
+                    at = end;
+                else if (written.Length > 0 && !written.StartsWith("//", StringComparison.Ordinal))
+                    break;
+                line = end;
+            }
+            string newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            foreach (string home in homes)
+                bag.Fix($"Import `{home}`", new TextSpan(at, 0), at > 0 && text[at - 1] != '\n' ? newline + $"import {home};" : $"import {home};" + newline);
+        }
+
         internal IEnumerable<string> VisibleTypeNames(DeclarationScope scope)
         {
             var namespaces = new HashSet<string>(scope.Enclosing().Concat(scope.Imports), StringComparer.Ordinal);
@@ -1287,8 +1329,12 @@ namespace Antril.Binding
                     else if (FindType(named.Name, scope, named.Arguments.Length, bag) is not { } found)
                     {
                         if (bag.Count == 0 || bag[^1].Code != "AN1107")
+                        {
+                            var homes = named.Name.Parts is [var bare] ? NamespacesOf(bare, scope) : [];
                             bag.Error("AN1014", $"unknown type `{named.Name}`"
-                                + (named.Name.Parts is [var alone] ? Suggestions.OtherLanguage(alone) ?? Suggestions.DidYouMean(alone, VisibleTypeNames(scope)) : ""), scope.Source, named.Span);
+                                + (named.Name.Parts is [var alone] ? Suggestions.First(Suggestions.OtherLanguage(alone), Suggestions.DidYouMean(alone, VisibleTypeNames(scope)), InNamespaces(homes)) : ""), scope.Source, named.Span);
+                            ImportFixes(homes, scope.Source, bag);
+                        }
                         return null;
                     }
                     else

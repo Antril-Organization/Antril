@@ -56,6 +56,9 @@ namespace Antril.Binding
         };
 
         /// <summary>The end of a message that offers <paramref name="name"/>'s closest candidate, or nothing.</summary>
+        /// <summary>The first suggestion that says something (empty when none does).</summary>
+        public static string First(params string?[] suggestions) => suggestions.FirstOrDefault(s => !string.IsNullOrEmpty(s)) ?? "";
+
         public static string DidYouMean(string name, IEnumerable<string> candidates) =>
             Closest(name, candidates) is { } close ? $": did you mean `{close}`?" : "";
 

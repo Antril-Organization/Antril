@@ -648,6 +648,20 @@ namespace Antril.Services
 
         // ── Symbols ────────────────────────────────────────
 
+        /// <summary>The word at <paramref name="offset"/> as the lexer reads it (a keyword or a name); null in a string, a number or a comment.</summary>
+        public string? WordAt(int offset)
+        {
+            foreach (var token in Syntax.Lexer.Tokenize(new SourceText(Text, "word.ant"), new DiagnosticBag()))
+            {
+                if (token.Span.Start > offset)
+                    break;
+                if (offset <= token.Span.End && token.Text.Length > 0 && (char.IsLetter(token.Text[0]) || token.Text[0] == '_')
+                    && token.Kind is not (Syntax.TokenKind.String or Syntax.TokenKind.Char))
+                    return token.Text;
+            }
+            return null;
+        }
+
         public SymbolInfo? SymbolAt(int offset)
         {
             RecordedSpan? best = null;
@@ -1113,7 +1127,21 @@ namespace Antril.Services
         {
             var (line, column) = source.LineColumn(d.Span.Start);
             var (endLine, endColumn) = source.LineColumn(d.Span.End);
-            return new Problem(d.IsError ? ProblemSeverity.Error : ProblemSeverity.Warning, d.Code, d.Message, line, column, endLine, endColumn);
+            return new Problem(d.IsError ? ProblemSeverity.Error : ProblemSeverity.Warning, d.Code, d.Message, line, column, endLine, endColumn)
+            {
+                Related = [.. d.Related.Select(r =>
+                {
+                    var (l, c) = source.LineColumn(r.Span.Start);
+                    var (el, ec) = source.LineColumn(r.Span.End);
+                    return new ProblemPlace(l, c, el, ec, r.Message);
+                })],
+                Fixes = [.. d.Fixes.Select(f =>
+                {
+                    var (l, c) = source.LineColumn(f.Span.Start);
+                    var (el, ec) = source.LineColumn(f.Span.End);
+                    return new ProblemFix(f.Title, l, c, el, ec, f.Text);
+                })],
+            };
         })];
         private Problem[]? problems;
     }
