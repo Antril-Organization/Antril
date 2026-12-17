@@ -73,6 +73,15 @@ namespace Antril.Syntax
             ["f64"] = TokenKind.F64, ["f128"] = TokenKind.F128, ["f256"] = TokenKind.F256,
         };
 
+        /// <summary>
+        /// The words kept for what comes after 0.9.5 (D1, D10): a name is written escaped (`@match`); unescaped, a name
+        /// is warned (AN0045) and the statement it would start is said (AN0046).
+        /// </summary>
+        public static readonly IReadOnlySet<string> Reserved = new HashSet<string>(StringComparer.Ordinal) { "lock", "using", "defer", "match" };
+
+        /// <summary>The <see cref="Token.Value"/> of an escaped name (`@lock`): a name whatever its word.</summary>
+        public static readonly object EscapedName = new();
+
         public static bool IsPrimitive(TokenKind kind) => kind is >= TokenKind.Bool and <= TokenKind.F256;
 
         private readonly SourceText source;
@@ -316,7 +325,21 @@ namespace Antril.Syntax
                     known = (made, TokenKind.Identifier);
                     words[made] = known;
                 }
-                return new Token(known.Kind, new TextSpan(start, position - start), known.Text);
+                var span = new TextSpan(start, position - start);
+                if (known.Kind == TokenKind.Identifier && Reserved.Contains(known.Text))
+                {
+                    diagnostics.Warning("AN0045", $"`{known.Text}` is kept for a later version of Antril: a name is written `@{known.Text}`", source, span);
+                    diagnostics.Fix($"Write `@{known.Text}`", span, "@" + known.Text);
+                }
+                return new Token(known.Kind, span, known.Text);
+            }
+            // `@lock`, `@class`: a name, whatever its word (a keyword, or one kept for later).
+            if (c == '@' && position + 1 < text.Length && (char.IsAsciiLetter(text[position + 1]) || text[position + 1] == '_' || text[position + 1] > 127 && char.IsLetter(text[position + 1])))
+            {
+                int word = ++position;
+                while (position < text.Length && (char.IsAsciiLetterOrDigit(text[position]) || text[position] == '_' || text[position] > 127 && char.IsLetterOrDigit(text[position])))
+                    position++;
+                return new Token(TokenKind.Identifier, new TextSpan(start, position - start), text[word..position], EscapedName);
             }
             if (char.IsAsciiDigit(c))
                 return Number(start);

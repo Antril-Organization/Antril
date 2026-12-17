@@ -25,7 +25,7 @@ public sealed class WebPlatformTests : CheckedTest
                 found = found + m.Index + ":" + m.Value + " ";
             Console.WriteLine(found.Trim());
             str refused = "taken";
-            try { new Regex("(?<=a+)b"); } catch (ArgumentError e) { refused = "refused"; }
+            try { new Regex("(?<=a+)b"); } catch (ArgumentException e) { refused = "refused"; }
             found = "";
             loop (Match m in new Regex("'[^']'").Matches("'ñ' '😀'"))
                 found = found + " " + m.Value;
@@ -249,7 +249,7 @@ public sealed class WebPlatformTests : CheckedTest
         {
             ProcessResult answer = Process.Run(new ProcessStartInfo("dotnet", "\"" + (Environment.GetEnvironmentVariable("LARVA_CLI") ?? "") + "\" " + arguments), 60000);
             if (answer.ExitCode != 0)
-                throw new InvalidOperationError(answer.Error);
+                throw new InvalidOperationException(answer.Error);
             return JsonValue.Parse(answer.Output);
         }
 
@@ -309,7 +309,7 @@ public sealed class WebPlatformTests : CheckedTest
             app.Get("/user", c =>
             {
                 if (c.Request.Headers.Get("Authorization", "") != "Bearer gho_x")
-                    throw new HttpError(401, "who?");
+                    throw new HttpException(401, "who?");
                 c.Response.Json("{\"id\":9007199254740993,\"login\":\"ana\",\"name\":\"Ana Ñ\"}");
             });
             return app;
@@ -340,14 +340,14 @@ public sealed class WebPlatformTests : CheckedTest
                 c.Response.DeleteCookie("state");
                 str state = c.Request.Query.Get("state", "");
                 if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(expected.Units(), state.Units()))
-                    throw new HttpError(400, "not asked here");
+                    throw new HttpException(400, "not asked here");
                 Dictionary<str, str> fields = new Dictionary<str, str>();
                 fields.Set("client_id", "id");
                 fields.Set("client_secret", "secret");
                 fields.Set("code", c.Request.Query.Get("code", ""));
                 JsonValue answer = JsonValue.Parse(HttpClient.Send(new HttpRequest("POST", github + "/login/oauth/access_token").Form(fields).With("Accept", "application/json")).Body);
                 if (Field(answer, "error").Length > 0)
-                    throw new HttpError(502, Field(answer, "error_description"));
+                    throw new HttpException(502, Field(answer, "error_description"));
                 HttpResponse who = HttpClient.Send(new HttpRequest("GET", github + "/user").With("Authorization", "Bearer " + Field(answer, "access_token")));
                 JsonValue user = JsonValue.Parse(who.Body);
                 signIn.In(c, new WebUser(user.Get("id") is JsonValue id ? id.AsInteger + "" : "", Field(user, "name")), true);
@@ -512,7 +512,7 @@ public sealed class WebPlatformTests : CheckedTest
             Process ended = Process.Start(gone);
             ended.PollExit(20000);
             str wrote = "written";
-            try { ended.StandardInput.Write(text.Units(), 0, text.Length); } catch (IOError e) { wrote = "refused"; }
+            try { ended.StandardInput.Write(text.Units(), 0, text.Length); } catch (IOException e) { wrote = "refused"; }
             Console.WriteLine("to nobody " + wrote);
 
             // A pipe of a program let go of is not the next one's.
@@ -524,14 +524,14 @@ public sealed class WebPlatformTests : CheckedTest
             first.Arguments = "sleep";
             Process next = Process.Start(first);
             str read = "read";
-            try { read = "read " + oldError.Read(new u8[10], 0, 10); } catch (IOError e) { read = "refused"; }
+            try { read = "read " + oldError.Read(new u8[10], 0, 10); } catch (IOException e) { read = "refused"; }
             Console.WriteLine("an old pipe " + read);
 
             // Closed by one thread while another reads it: the reader is told.
             AtomicI64 told = new AtomicI64();
             Thread reader = new Thread(() =>
             {
-                try { next.Output.Read(new u8[10], 0, 10); told.Add(1); } catch (IOError e) { told.Add(1); }
+                try { next.Output.Read(new u8[10], 0, 10); told.Add(1); } catch (IOException e) { told.Add(1); }
             });
             reader.Start();
             Thread.Sleep(200);
@@ -543,7 +543,7 @@ public sealed class WebPlatformTests : CheckedTest
             File.WriteAllText("from.txt", "1");
             File.WriteAllText("to.txt", "2");
             str moved = "moved";
-            try { File.Move("from.txt", "to.txt"); } catch (IOError e) { moved = "kept"; }
+            try { File.Move("from.txt", "to.txt"); } catch (IOException e) { moved = "kept"; }
             Console.WriteLine("over another " + moved + " " + File.ReadAllText("to.txt"));
             File.Move("from.txt", "new.txt");
             Console.WriteLine("to nothing " + File.Exists("from.txt") + " " + File.ReadAllText("new.txt"));
@@ -740,7 +740,7 @@ public sealed class WebPlatformTests : CheckedTest
                     to.Flush();
                 }
             }
-            catch (IOError e) { }
+            catch (IOException e) { }
         }
 
         // A way to the server that sends the client's first message in records of 100 bytes, each on its own.

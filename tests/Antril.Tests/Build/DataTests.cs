@@ -40,7 +40,7 @@ public sealed class DataTests : CheckedTest
             {
                 db.Execute("INSERT INTO items (name) VALUES ('item1')");
             }
-            catch (DataError e)
+            catch (DataException e)
             {
                 Console.WriteLine($"refused {e.Code}");
             }
@@ -49,10 +49,10 @@ public sealed class DataTests : CheckedTest
                 db.InTransaction(() =>
                 {
                     db.Execute("DELETE FROM items");
-                    throw new InvalidOperationError("undo");
+                    throw new InvalidOperationException("undo");
                 });
             }
-            catch (InvalidOperationError e)
+            catch (InvalidOperationException e)
             {
                 Console.WriteLine($"kept {db.QueryI64("SELECT count(*) FROM items", -1)}");
             }

@@ -707,7 +707,7 @@ public sealed unsafe class BindingsTests : CheckedTest
                 {
                     public:
                         override Configure(BindingSettings s) { s.Libraries.Add("kernel32.dll"); s.Headers.Add("inc/lib_core.h"); }
-                        override Start(BindingModel m) { throw new InvalidOperationError("not today"); }
+                        override Start(BindingModel m) { throw new InvalidOperationException("not today"); }
                 }
             }
             """);
