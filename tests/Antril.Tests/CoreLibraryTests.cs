@@ -4487,7 +4487,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             ("F(i32 x) : str => $\"{x} { x /* a comment */ } {x,4} {x:X}\";", "", "a hole with a comment, an alignment and a format (A31: a hole ends with its line)"),
             ("class C { public: i32 x; } F() : C => new C() with { x = 1 };", "AN2132", "`with` on a plain class"),
             ("record class R { public: i32 x; } F(R r) : R => r with { y = 1 };", "AN2133", "`with` naming a field the record lacks"),
-            ("record class R { public: i32 x; } F(R? a, R? b) : bool => a == b;", "AN2134", "`==` on nullable records"),
+            ("record class R { public: i32 x; } F(R? a, R? b) : bool => a == b;", "", "`==` on nullable records: null equal to null, else field by field (D3; it was AN2134)"),
             ("record class R { public: i32 x; } F(R r) : bool => r is (1, 2);", "AN2135", "a positional pattern with the wrong count"),
             ("class C { public: i32 x; } F(C c) : bool => c is (1, 2);", "AN2136", "a positional pattern on a type without positions"),
             ("record class R { public: i32 x; } F(R r) : bool => r is { y: 1 };", "AN2137", "a property pattern naming a member the type lacks"),

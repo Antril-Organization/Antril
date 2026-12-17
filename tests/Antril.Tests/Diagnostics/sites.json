@@ -1311,9 +1311,9 @@
  {
   "code": "AN2077",
   "site": "BodyBinder.cs:3447",
-  "what": "`==` on a value type without that operator",
+  "what": "`==` on functions, which nothing compares (values compare field by field)",
   "core": "full",
-  "source": "value V { public: i32 a; } F(V a, V b) : bool => a == b;"
+  "source": "F(func : i32 f, func : i32 g) : bool => f == g;"
  },
  {
   "code": "AN2079",
