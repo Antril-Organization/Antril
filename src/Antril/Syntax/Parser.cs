@@ -58,6 +58,14 @@ namespace Antril.Syntax
         /// After a nesting error: reports it and skips to the end of the statement (its `;`, or a `}` or the end of the file,
         /// skipping nested braces as a unit) so parsing goes on with the next one.
         /// </summary>
+        /// <summary>
+        /// AN0019, with what the expression was to follow when it is on the same line. Its own method: the parser's
+        /// recursion goes through the one that calls it, whose frame stays small.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private void NoExpression(Token token) =>
+            Error("AN0019", position > 0 && !OnLaterLine(Previous, token) ? $"expected an expression after `{Previous.Text}`, found {token}" : $"expected an expression, found {token}", token.Span);
+
         private void RecoverFromTooDeep(TooDeepException deep)
         {
             Error("AN0040", $"the code is nested too deeply (more than {MaxNesting} levels): split it", deep.Span);
@@ -180,6 +188,12 @@ namespace Antril.Syntax
         {
             if (At(kind))
                 return Next();
+            // What is missing at the end of a line (`;` most often) is said where it goes: right after the token before it.
+            if (position > 0 && kind is TokenKind.Semicolon or TokenKind.CloseParen or TokenKind.CloseBracket && OnLaterLine(Previous, Current))
+            {
+                Error("AN0010", $"expected {what} after {Previous}", new TextSpan(Previous.Span.End, 0));
+                return new Token(kind, new TextSpan(Previous.Span.End, 0), "");
+            }
             Error("AN0010", $"expected {what}, found {Current}", Current.Span);
             return new Token(kind, new TextSpan(Current.Span.Start, 0), "");
         }
@@ -199,13 +213,14 @@ namespace Antril.Syntax
         {
             if (inArm && (At(TokenKind.Comma) || At(TokenKind.CloseBrace)))
                 return;
-            Expect(TokenKind.Semicolon, "';'");
+            Expect(TokenKind.Semicolon, "`;`");
         }
 
         private void Error(string code, string message, TextSpan span)
         {
-            // The same thing missing at the same place (two blocks left open where the file ends) is said once.
-            if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Code == code && last.Span.Start == span.Start && last.Message == message)
+            // One error at a place: what the parser expects next at the place of the last error (`)` after a missing
+            // expression, a parameter's name after a missing `)`) follows from that error, and is not said again.
+            if (diagnostics.Count > 0 && diagnostics[^1] is var last && last.Source == source && last.Span.Start == span.Start)
                 return;
             diagnostics.Error(code, message, source, span);
         }
@@ -213,6 +228,10 @@ namespace Antril.Syntax
         private TextSpan From(int startToken) => TextSpan.FromBounds(tokens[startToken].Span.Start, Previous.Span.End);
 
         private static bool Adjacent(Token a, Token b) => a.Span.End == b.Span.Start;
+
+        /// <summary>Whether a line ends between <paramref name="a"/> and <paramref name="b"/>.</summary>
+        private bool OnLaterLine(Token a, Token b) =>
+            b.Span.Start > a.Span.End && source.Text.AsSpan(a.Span.End, Math.Min(b.Span.Start, source.Text.Length) - a.Span.End).Contains('\n');
 
         /// <summary>Runs <paramref name="attempt"/>; on failure (null or errors) restores the position and drops its diagnostics.</summary>
         private T? Try<T>(Func<T?> attempt) where T : class
@@ -296,7 +315,7 @@ namespace Antril.Syntax
                     if (aliases.Count != names.Count)
                         Error("AN0034", $"one alias for each name imported, in their order: {names.Count} name{(names.Count == 1 ? "" : "s")} and {aliases.Count} alias{(aliases.Count == 1 ? "" : "es")}", TextSpan.FromBounds(aliases[0].Span.Start, aliases[^1].Span.End));
                 }
-                Expect(TokenKind.Semicolon, "';'");
+                Expect(TokenKind.Semicolon, "`;`");
                 var picked = names.Select((n, i) => new ImportedName(n.Name, i < aliases.Count ? aliases[i].Name : null, n.Span, i < aliases.Count ? aliases[i].Span : default)).ToArray();
                 return new ImportDirective(ns, From(start)) { Picked = picked };
             }
@@ -308,7 +327,7 @@ namespace Antril.Syntax
                 aliasSpan = Current.Span;
                 alias = ExpectIdentifier("an alias for the namespace");
             }
-            Expect(TokenKind.Semicolon, "';'");
+            Expect(TokenKind.Semicolon, "`;`");
             return new ImportDirective(first, From(start)) { Alias = alias, AliasSpan = aliasSpan };
         }
 
@@ -320,7 +339,7 @@ namespace Antril.Syntax
         {
             Next();
             Next();
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             string? field = null;
             if (Current.Kind == TokenKind.Identifier && Current.Text == "field" && Peek(1).Kind == TokenKind.Identifier
                 && Peek(2).Kind == TokenKind.Identifier && Peek(3).Kind == TokenKind.In)
@@ -330,13 +349,13 @@ namespace Antril.Syntax
                     Error("AN0042", "`static loop (field …)` repeats statements per field: it goes in a body", word.Span);
                 string type = ExpectIdentifier("a name for each field's type");
                 field = ExpectIdentifier("a name for each field");
-                Expect(TokenKind.In, "'in'");
+                Expect(TokenKind.In, "`in`");
                 string self = ExpectIdentifier("the type whose fields it goes over");
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return (type, self, 0, field);
             }
             string element = ExpectIdentifier("the name of each type of the pack");
-            Expect(TokenKind.In, "'in'");
+            Expect(TokenKind.In, "`in`");
             string pack = ExpectIdentifier("a pack (`T...`)");
             int first = 0;
             if (AtFrom())
@@ -352,7 +371,7 @@ namespace Antril.Syntax
                     first = 0;
                 }
             }
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             return (element, pack, first, null);
         }
 
@@ -442,7 +461,7 @@ namespace Antril.Syntax
                     moreMembers.Clear();
                     if (position == before)
                     {
-                        Error("AN0012", $"unexpected {Current}", Current.Span);
+                        Error("AN0012", $"expected a declaration (a function, a field, a type, a namespace), found {Current}", Current.Span);
                         Next();
                     }
                 }
@@ -465,7 +484,7 @@ namespace Antril.Syntax
                     attributes.Add(new AttributeSyntax(name, arguments, From(start)));
                 }
                 while (Accept(TokenKind.Comma));
-                Expect(TokenKind.CloseBracket, "']'");
+                Expect(TokenKind.CloseBracket, "`]`");
             }
             return [.. attributes];
         }
@@ -502,7 +521,7 @@ namespace Antril.Syntax
                 if (next == Modifiers.None)
                     return modifiers;
                 if ((modifiers & next) != 0)
-                    Error("AN0013", $"duplicate modifier '{Current.Text}'", Current.Span);
+                    Error("AN0013", $"duplicate modifier `{Current.Text}`", Current.Span);
                 else if ((next & Modifiers.Access) != 0 && (modifiers & Modifiers.Access) != 0)
                     Error("AN0038", $"a declaration has one access: `{Current.Text}` after another access word", Current.Span);
                 modifiers |= next;
@@ -511,7 +530,7 @@ namespace Antril.Syntax
                     Next();
                     Next();
                     pendingExtern = (string)Next().Value!;
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     continue;
                 }
                 Next();
@@ -533,9 +552,9 @@ namespace Antril.Syntax
             {
                 // `static loop (E in T) { members }`: members per type of a pack.
                 var (element, pack, numberedFrom, _) = ParseStaticLoopHead(members: true);
-                Expect(TokenKind.OpenBrace, "'{'");
+                Expect(TokenKind.OpenBrace, "`{`");
                 var loopMembers = ParseMembers(TokenKind.CloseBrace, inType);
-                Expect(TokenKind.CloseBrace, "'}'");
+                Expect(TokenKind.CloseBrace, "`}`");
                 return new StaticLoopDecl(element, pack, [.. loopMembers], From(start)) { First = numberedFrom };
             }
             var attributes = ParseAttributes();
@@ -555,11 +574,11 @@ namespace Antril.Syntax
             if (At(TokenKind.Into))
             {
                 Next();
-                Expect(TokenKind.Namespace, "'namespace'");
+                Expect(TokenKind.Namespace, "`namespace`");
                 var name = ParseQualifiedName();
-                Expect(TokenKind.OpenBrace, "'{'");
+                Expect(TokenKind.OpenBrace, "`{`");
                 var members = ParseMembers(TokenKind.CloseBrace, inType: false);
-                Expect(TokenKind.CloseBrace, "'}'");
+                Expect(TokenKind.CloseBrace, "`}`");
                 return new NamespaceDecl(name, [.. members], From(start));
             }
 
@@ -596,14 +615,17 @@ namespace Antril.Syntax
             if (!StartsType(Current) && !At(TokenKind.OpenParen))
             {
                 if (attributes.Length > 0 || modifiers != Modifiers.None)
-                    Error("AN0014", $"expected a declaration, found {Current}", Current.Span);
+                    Error("AN0014", $"expected a declaration after `{source.Text[tokens[start].Span.Start..Previous.Span.End].Trim()}`, found {Current}", Current.Span);
                 return null;
             }
             var type = ParseType();
             var nameToken = Expect(TokenKind.Identifier, "a name");
             if (At(TokenKind.OpenParen))
             {
-                Error("AN0020", $"functions are declared as `{nameToken.Text}(…) : {source[type.Span]}`: the return type goes after the parameters", type.Span);
+                if (type is NamedTypeSyntax { Name.Parts: [var word], Arguments.Length: 0 } && word is "function" or "fn" or "def" or "fun" or "sub" or "proc")
+                    Error("AN0044", $"Antril has no `{word}`: a function is its name, its parameters and what it gives, `{nameToken.Text}(…) : i32 {{ … }}` (nothing before the name)", type.Span);
+                else
+                    Error("AN0020", $"functions are declared as `{nameToken.Text}(…) : {source[type.Span]}`: the return type goes after the parameters", type.Span);
                 ParseParameters();
                 if (!Accept(TokenKind.Semicolon))
                     ParseBlock();
@@ -623,9 +645,9 @@ namespace Antril.Syntax
             {
                 // `computed T Name => expr;`: a private `$Name` of System.Reactive.Computed<T> made with `() => expr`, and a
                 // property reading its Value (kept until something `expr` read changes; computed again on the next read).
-                Expect(TokenKind.Arrow, "'=>'");
+                Expect(TokenKind.Arrow, "`=>`");
                 var computed = ParseExpression();
-                Expect(TokenKind.Semicolon, "';'");
+                Expect(TokenKind.Semicolon, "`;`");
                 var span = nameToken.Span;
                 var computedType = new NamedTypeSyntax(new QualifiedName(["System", "Reactive", "Computed"], span), [type], span);
                 var made = new NewExpr(computedType, [new LambdaExpr([], computed, null, computed.Span)], span);
@@ -637,7 +659,7 @@ namespace Antril.Syntax
             Expr? initializer = Accept(TokenKind.Equal) ? ParseExpression() : null;
             if ((modifiers & Modifiers.Reactive) != 0)
             {
-                Expect(TokenKind.Semicolon, "';'");
+                Expect(TokenKind.Semicolon, "`;`");
                 return ReactiveField(start, attributes, modifiers & ~Modifiers.Reactive, type, nameToken, initializer);
             }
             var first = new FieldDecl(attributes, modifiers, type, nameToken.Text, nameToken.Span, initializer, From(start));
@@ -648,7 +670,7 @@ namespace Antril.Syntax
                 Expr? value = Accept(TokenKind.Equal) ? ParseExpression() : null;
                 moreMembers.Add(new FieldDecl(attributes, modifiers, type, name.Text, name.Span, value, From(fieldStart)));
             }
-            Expect(TokenKind.Semicolon, "';'");
+            Expect(TokenKind.Semicolon, "`;`");
             return first;
         }
 
@@ -856,7 +878,7 @@ namespace Antril.Syntax
                 // A conversion: op (T)(S s).
                 Next();
                 var target = ParseType();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 var generics = At(TokenKind.Less) ? ParseGenericParams() : [];
                 var parameters = ParseParameters();
                 BlockStmt? body = Accept(TokenKind.Semicolon) ? null : ParseBody(returnsValue: true);
@@ -878,7 +900,7 @@ namespace Antril.Syntax
                 string which = Next().Text;
                 Next();
                 var written = ParseExpression();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 if (which == "precedence")
                     precedence = written;
                 else
@@ -969,7 +991,7 @@ namespace Antril.Syntax
                 int start = position;
                 Next();
                 var expression = ParseExpression();
-                Expect(TokenKind.Semicolon, "';'");
+                Expect(TokenKind.Semicolon, "`;`");
                 Stmt statement = returnsValue ? new ReturnStmt(expression, expression.Span) : new ExprStmt(expression, expression.Span);
                 return new BlockStmt([statement], From(start));
             }
@@ -985,21 +1007,21 @@ namespace Antril.Syntax
         {
             var word = Next(); // ext
             var generics = At(TokenKind.Less) ? ParseGenericParams() : [];
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             var target = ParseType();
             string? receiver = At(TokenKind.Identifier) ? Next().Text : null;
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             bool isStatic = (modifiers & Modifiers.Static) != 0;
             if (isStatic && receiver is not null)
                 Error("AN0029", "a static extension names no receiver: `static ext(i32)`", word.Span);
             else if (!isStatic && receiver is null)
                 Error("AN0029", "an extension names its receiver: `ext(i32 value)`", word.Span);
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             var outerKind = enclosing;
             enclosing = null;
             var members = ParseMembers(TokenKind.CloseBrace, inType: true);
             enclosing = outerKind;
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             string file = System.IO.Path.GetFileNameWithoutExtension(source.Path);
             string name = $"$ext.{(file.Length == 0 ? "program" : file)}.{start}";
             return new TypeDecl(attributes, modifiers, TypeKind.Extension, name, word.Span, generics, [], [.. members], From(start))
@@ -1036,7 +1058,7 @@ namespace Antril.Syntax
             if (!At(TokenKind.Into))
                 return null;
             Next();
-            Expect(TokenKind.Namespace, "'namespace'");
+            Expect(TokenKind.Namespace, "`namespace`");
             return ParseQualifiedName();
         }
 
@@ -1058,7 +1080,7 @@ namespace Antril.Syntax
                 while (Accept(TokenKind.Comma));
             }
             var into = ParseHeaderInto();
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             List<MemberDecl> members;
             if (kind is TypeKind.Enum or TypeKind.BitflagEnum)
             {
@@ -1081,14 +1103,14 @@ namespace Antril.Syntax
                 members = ParseMembers(TokenKind.CloseBrace, inType: true);
                 enclosing = outer;
             }
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             pendingInto = into;
             return new TypeDecl(attributes, modifiers, kind, typeName, nameToken.Span, generics, [.. bases], [.. members], From(start)) { Implied = implied };
         }
 
         private PropertyDecl ParseProperty(int start, AttributeSyntax[] attributes, Modifiers modifiers, TypeSyntax type, Token name)
         {
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             var accessors = new List<AccessorSyntax>();
             while (!At(TokenKind.CloseBrace) && !At(TokenKind.EndOfFile))
             {
@@ -1101,7 +1123,7 @@ namespace Antril.Syntax
                 {
                     // Not a property after all (often a stray `}` before it ended the code around): reported once, the
                     // rest of its braces skipped.
-                    Error("AN0015", $"expected 'get' or 'set', found {Current}", Current.Span);
+                    Error("AN0015", $"expected `get` or `set` in a property's braces (`{{ get; set; }}`), found {Current}", Current.Span);
                     int braces = 0;
                     while (!At(TokenKind.EndOfFile) && !(At(TokenKind.CloseBrace) && braces == 0))
                     {
@@ -1119,13 +1141,13 @@ namespace Antril.Syntax
                     Error("AN0024", "a `base` accessor has no body: the types that implement the interface write it", body.Span);
                 accessors.Add(new AccessorSyntax(getter, accessorModifiers, body, From(accessorStart)) { IsAbstract = isAbstract });
             }
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             return new PropertyDecl(attributes, modifiers, type, name.Text, name.Span, [.. accessors], From(start));
         }
 
         private GenericParamSyntax[] ParseGenericParams()
         {
-            Expect(TokenKind.Less, "'<'");
+            Expect(TokenKind.Less, "`<`");
             var generics = new List<GenericParamSyntax>();
             do
             {
@@ -1147,7 +1169,7 @@ namespace Antril.Syntax
                 generics.Add(new GenericParamSyntax(name.Text, name.Span) { Constraints = [.. constraints], Variadic = variadic });
             }
             while (Accept(TokenKind.Comma));
-            Expect(TokenKind.Greater, "'>'");
+            Expect(TokenKind.Greater, "`>`");
             return [.. generics];
         }
 
@@ -1176,7 +1198,7 @@ namespace Antril.Syntax
             Next(); // op
             var (symbolText, symbolSpan) = ParseOperatorSymbol();
             var symbol = (Text: symbolText, Span: symbolSpan);
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             var operands = new List<TypeSyntax>();
             if (!At(TokenKind.CloseParen))
             {
@@ -1184,7 +1206,7 @@ namespace Antril.Syntax
                     operands.Add(ParseType());
                 while (Accept(TokenKind.Comma));
             }
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             Expect(TokenKind.Colon, "':' and the operator's result type");
             var result = ParseType();
             bool builtin = OperatorTable.BuiltinBinary.Contains(symbol.Text) || OperatorTable.BuiltinPrefix.Contains(symbol.Text);
@@ -1212,7 +1234,7 @@ namespace Antril.Syntax
                         types.Add(ParseType());
                     while (Accept(TokenKind.Comma));
                 }
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return new ConstraintSyntax(null, null, null, From(start)) { Constructor = [.. types] };
             }
             if (At(TokenKind.Fixed) && Peek(1).Kind == TokenKind.OpenParen)
@@ -1221,7 +1243,7 @@ namespace Antril.Syntax
                 Next();
                 Next();
                 var size = Expect(TokenKind.Integer, "a size in bytes");
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 int bytes = size.Value is System.Numerics.BigInteger big && big > 0 && big <= int.MaxValue ? (int)big : 0;
                 if (bytes == 0)
                     Error("AN0028", "`fixed(N)` takes a positive number of bytes", size.Span);
@@ -1232,7 +1254,7 @@ namespace Antril.Syntax
                 // `(i64)T`: the parameter converts to the type.
                 Next();
                 var target = ParseType();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 if (At(TokenKind.Identifier))
                     Next();
                 return new ConstraintSyntax(null, null, null, From(start)) { ConvertsTo = target };
@@ -1259,7 +1281,7 @@ namespace Antril.Syntax
                 do
                     types.Add(ParseType());
                 while (Accept(TokenKind.Comma));
-                Expect(TokenKind.CloseBracket, "']'");
+                Expect(TokenKind.CloseBracket, "`]`");
                 return new ConstraintSyntax(null, null, [.. types], From(start));
             }
             if (At(TokenKind.Identifier) && ConstraintWords.Contains(Current.Text) && Peek(1).Kind is TokenKind.Comma or TokenKind.Greater)
@@ -1269,7 +1291,7 @@ namespace Antril.Syntax
 
         private ParameterSyntax[] ParseParameters()
         {
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             var parameters = new List<ParameterSyntax>();
             if (!At(TokenKind.CloseParen))
             {
@@ -1298,7 +1320,7 @@ namespace Antril.Syntax
                 }
                 while (Accept(TokenKind.Comma));
             }
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             return [.. parameters];
         }
 
@@ -1330,7 +1352,7 @@ namespace Antril.Syntax
                 bool element = Next().Text == "element";
                 Next();
                 var of = ParseExpression();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return new ViewTypeSyntax(of, element, From(start));
             }
             if (At(TokenKind.OpenParen))
@@ -1340,7 +1362,7 @@ namespace Antril.Syntax
                 var items = new List<TypeSyntax> { ParseType() };
                 while (Accept(TokenKind.Comma))
                     items.Add(ParseType());
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 if (items.Count < 2)
                     Error("AN0037", "a tuple type has two or more types: `(i32, str)`", From(start));
                 type = TupleType([.. items], From(start));
@@ -1405,7 +1427,7 @@ namespace Antril.Syntax
                     // `u8[4]`, `u8[sizeof(T)]`: an inline array of that many elements (a `fixed` field).
                     Next();
                     var length = ParseExpression();
-                    Expect(TokenKind.CloseBracket, "']'");
+                    Expect(TokenKind.CloseBracket, "`]`");
                     type = new FixedArrayTypeSyntax(type, length, From(start));
                 }
                 else if (At(TokenKind.OpenBracket) && Peek(1).Kind == TokenKind.Comma && RankAhead() is int rank)
@@ -1478,7 +1500,7 @@ namespace Antril.Syntax
                 Next();
                 Next();
                 var type = ParseType();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return type is NamedTypeSyntax { Arguments.Length: 0 } ? null : new NameOfTypeExpr(type, From(start));
             });
         }
@@ -1510,7 +1532,7 @@ namespace Antril.Syntax
             }
             else
             {
-                Expect(TokenKind.OpenParen, "'('");
+                Expect(TokenKind.OpenParen, "`(`");
                 if (!At(TokenKind.CloseParen))
                 {
                     do
@@ -1522,9 +1544,9 @@ namespace Antril.Syntax
                     }
                     while (Accept(TokenKind.Comma));
                 }
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
             }
-            Expect(TokenKind.Arrow, "'=>'");
+            Expect(TokenKind.Arrow, "`=>`");
             int outerNoLambda = noLambda;
             bool outerArm = inArm;
             noLambda = 0;
@@ -1545,7 +1567,7 @@ namespace Antril.Syntax
 
         private TypeSyntax[] ParseTypeArguments()
         {
-            Expect(TokenKind.Less, "'<'");
+            Expect(TokenKind.Less, "`<`");
             var arguments = new List<TypeSyntax>();
             if (!At(TokenKind.Greater))
             {
@@ -1553,7 +1575,7 @@ namespace Antril.Syntax
                     arguments.Add(ParseType());
                 while (Accept(TokenKind.Comma));
             }
-            Expect(TokenKind.Greater, "'>'");
+            Expect(TokenKind.Greater, "`>`");
             return [.. arguments];
         }
 
@@ -1562,7 +1584,7 @@ namespace Antril.Syntax
         private BlockStmt ParseBlock()
         {
             int start = position;
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             var statements = new List<Stmt>();
             while (!At(TokenKind.CloseBrace) && !At(TokenKind.EndOfFile))
             {
@@ -1584,7 +1606,7 @@ namespace Antril.Syntax
                     Next();
                 }
             }
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             return new BlockStmt([.. statements], From(start));
         }
 
@@ -1628,32 +1650,67 @@ namespace Antril.Syntax
                 case TokenKind.If:
                 {
                     Next();
-                    Expect(TokenKind.OpenParen, "'('");
+                    Expect(TokenKind.OpenParen, "`(`");
                     var condition = ParseExpression();
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     var then = ParseStatement();
                     Stmt? otherwise = Accept(TokenKind.Else) ? ParseStatement() : null;
                     return new IfStmt(condition, then, otherwise, From(start));
                 }
                 case TokenKind.Loop:
                     return ParseLoop(start);
+                // Loops of other languages: said how Antril writes them, and read as that loop (`for (init; test; step)`: skipped).
+                case TokenKind.Identifier when Current.Text is "while" or "foreach" && Peek(1).Kind == TokenKind.OpenParen:
+                    Error("AN0044", Current.Text == "while"
+                        ? "Antril has no `while`: a loop while a condition holds is `loop (condition) { … }`"
+                        : "Antril has no `foreach`: a loop over items is `loop (T item in items) { … }`", Current.Span);
+                    return ParseLoop(start);
+                case TokenKind.Identifier when Current.Text == "for" && Peek(1).Kind == TokenKind.OpenParen:
+                {
+                    Error("AN0044", "Antril has no `for`: a counted loop is `loop (i32 i = 0..n) { … }`, a loop over items `loop (T item in items) { … }`", Current.Span);
+                    Next();
+                    int depth = 0;
+                    do
+                    {
+                        if (At(TokenKind.OpenParen)) depth++;
+                        else if (At(TokenKind.CloseParen)) depth--;
+                        Next();
+                    }
+                    while (depth > 0 && !At(TokenKind.EndOfFile));
+                    ParseStatement();
+                    return new BlockStmt([], From(start));
+                }
+                case TokenKind.Identifier when Current.Text == "let" && Peek(1).Kind == TokenKind.Identifier
+                    && (Peek(2).Kind is TokenKind.Equal or TokenKind.Colon || Peek(1).Text == "mut" && Peek(2).Kind == TokenKind.Identifier):
+                {
+                    Error("AN0044", "Antril has no `let`: a variable is declared with its type, `i32 x = 1;`, or with `var`, `var x = 1;`", Current.Span);
+                    Next();
+                    if (AtWord("mut") && Peek(1).Kind == TokenKind.Identifier)
+                        Next();
+                    var name = Next();
+                    if (Accept(TokenKind.Colon))
+                        ParseType();
+                    Expr? value = Accept(TokenKind.Equal) ? ParseExpression() : null;
+                    ExpectStatementEnd();
+                    return new LocalDeclStmt(new NamedTypeSyntax(new QualifiedName(["var"], name.Span), [], name.Span), name.Text, name.Span, value, From(start));
+                }
                 case TokenKind.Do:
                 {
                     Next();
                     var body = ParseStatement();
-                    Expect(TokenKind.Loop, "'loop'");
-                    Expect(TokenKind.OpenParen, "'('");
+                    Expect(TokenKind.Loop, "`loop`");
+                    Expect(TokenKind.OpenParen, "`(`");
                     var condition = ParseExpression();
-                    Expect(TokenKind.CloseParen, "')'");
-                    Expect(TokenKind.Semicolon, "';'");
+                    Expect(TokenKind.CloseParen, "`)`");
+                    Expect(TokenKind.Semicolon, "`;`");
                     return new DoLoop(body, condition, From(start));
                 }
                 case TokenKind.Switch:
                 {
                     Next();
-                    Expect(TokenKind.OpenParen, "'('");
+                    Expect(TokenKind.OpenParen, "`(`");
                     var value = ParseExpression();
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return new SwitchStmt(value, ParseSwitchArms(statements: true), From(start));
                 }
                 case TokenKind.Try:
@@ -1697,7 +1754,7 @@ namespace Antril.Syntax
                 case TokenKind.Return:
                 {
                     Next();
-                    Expr? value = At(TokenKind.Semicolon) || inArm && (At(TokenKind.Comma) || At(TokenKind.CloseBrace)) ? null : ParseExpression();
+                    Expr? value = At(TokenKind.Semicolon) || At(TokenKind.CloseBrace) || inArm && At(TokenKind.Comma) ? null : ParseExpression();
                     ExpectStatementEnd();
                     return new ReturnStmt(value, From(start));
                 }
@@ -1768,7 +1825,7 @@ namespace Antril.Syntax
         private Stmt ParseLoop(int start)
         {
             Next();
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             var header = Try(() =>
             {
                 if (!StartsType(Current))
@@ -1782,13 +1839,13 @@ namespace Antril.Syntax
             if (header is null)
             {
                 var condition = ParseExpression();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return new WhileLoop(condition, ParseStatement(), From(start));
             }
             if (header.In)
             {
                 var collection = ParseExpression();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return new ForeachLoop(header.Type, header.Name, collection, ParseStatement(), From(start));
             }
             var initial = ParseExpression();
@@ -1801,12 +1858,12 @@ namespace Antril.Syntax
             {
                 var condition = ParseExpression();
                 if (!Accept(TokenKind.Semicolon) && !Accept(TokenKind.Comma))
-                    Error("AN0017", $"expected ';' between the condition and the step, found {Current}", Current.Span);
+                    Error("AN0017", $"expected `;` between the condition and the step, found {Current}", Current.Span);
                 var step = ParseExpression();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return new ForLoop(header.Type, header.Name, initial, condition, step, ParseStatement(), From(start));
             }
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             return new CounterLoop(header.Type, header.Name, initial, ParseStatement(), From(start));
         }
 
@@ -1826,7 +1883,7 @@ namespace Antril.Syntax
                     type = ParseType();
                     if (At(TokenKind.Identifier))
                         name = Next().Text;
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                 }
                 catches.Add(new CatchClauseSyntax(type, name, ParseBlock(), From(catchStart)));
             }
@@ -1839,7 +1896,7 @@ namespace Antril.Syntax
         /// <summary><c>{ pattern [when guard] =&gt; body, … }</c>: statements in a switch statement, expressions in a switch expression.</summary>
         private SwitchArm[] ParseSwitchArms(bool statements)
         {
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             var arms = new List<SwitchArm>();
             while (!At(TokenKind.CloseBrace) && !At(TokenKind.EndOfFile))
             {
@@ -1860,7 +1917,7 @@ namespace Antril.Syntax
                 {
                     noLambda--;
                 }
-                Expect(TokenKind.Arrow, "'=>'");
+                Expect(TokenKind.Arrow, "`=>`");
                 Node body;
                 if (statements)
                 {
@@ -1888,7 +1945,7 @@ namespace Antril.Syntax
                     Next();
                 }
             }
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             return [.. arms];
         }
 
@@ -1934,7 +1991,7 @@ namespace Antril.Syntax
             if (!Accept(TokenKind.Question))
                 return condition;
             var then = ParseExpression();
-            Expect(TokenKind.Colon, "':'");
+            Expect(TokenKind.Colon, "`:`");
             var otherwise = ParseConditional();
             return new ConditionalExpr(condition, then, otherwise, From(start));
         }
@@ -2063,7 +2120,7 @@ namespace Antril.Syntax
             if (Declared(binary: true) is not null || !StartsOperand(Peek(1).Kind))
                 return false;
             var stray = Next();
-            Error("AN0001", $"unexpected character '{stray.Text}'", stray.Span);
+            Error("AN0001", $"unexpected character `{stray.Text}`", stray.Span);
             ParseUnary();
             return true;
         }
@@ -2154,7 +2211,7 @@ namespace Antril.Syntax
             {
                 Next();
                 var type = ParseType();
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 int operand = 0;
                 while (Peek(operand).Kind == TokenKind.Bang)
                     operand++;
@@ -2190,13 +2247,13 @@ namespace Antril.Syntax
                     {
                         int changeStart = position;
                         var name = Expect(TokenKind.Identifier, "a field name");
-                        Expect(TokenKind.Equal, "'='");
+                        Expect(TokenKind.Equal, "`=`");
                         var value = ParseExpression();
                         changes.Add(new WithChange(name.Text, name.Span, value, From(changeStart)));
                         if (!Accept(TokenKind.Comma))
                             break;
                     }
-                    Expect(TokenKind.CloseBrace, "'}'");
+                    Expect(TokenKind.CloseBrace, "`}`");
                     expression = new WithExpr(expression, [.. changes], From(start));
                 }
                 else if (At(TokenKind.Dot) || At(TokenKind.QuestionDot))
@@ -2211,7 +2268,7 @@ namespace Antril.Syntax
                     var indices = new List<Expr> { ParseExpression() };
                     while (Accept(TokenKind.Comma))
                         indices.Add(ParseExpression());
-                    Expect(TokenKind.CloseBracket, "']'");
+                    Expect(TokenKind.CloseBracket, "`]`");
                     expression = new IndexExpr(expression, [.. indices], From(start));
                 }
                 else if (At(TokenKind.ThinArrow))
@@ -2241,7 +2298,7 @@ namespace Antril.Syntax
 
         private Expr[] ParseArguments()
         {
-            Expect(TokenKind.OpenParen, "'('");
+            Expect(TokenKind.OpenParen, "`(`");
             var arguments = new List<Expr>();
             int outerNoLambda = noLambda;
             noLambda = 0; // between brackets a `=>` is a lambda's (not a switch arm's)
@@ -2258,7 +2315,7 @@ namespace Antril.Syntax
             {
                 noLambda = outerNoLambda;
             }
-            Expect(TokenKind.CloseParen, "')'");
+            Expect(TokenKind.CloseParen, "`)`");
             return [.. arguments];
         }
 
@@ -2323,14 +2380,14 @@ namespace Antril.Syntax
                 if (!Accept(TokenKind.HoleEnd))
                 {
                     // The hole's expression ended before its `}` (or the hole never closed): skip what is left of it.
-                    Error("AN0010", $"expected '}}', found {Current}", Current.Span);
+                    Error("AN0010", $"expected `}}`, found {Current}", Current.Span);
                     while (!At(TokenKind.HoleEnd) && !At(TokenKind.String) && !At(TokenKind.HoleStart) && !At(TokenKind.InterpolationEnd) && !At(TokenKind.EndOfFile))
                         Next();
                     Accept(TokenKind.HoleEnd);
                 }
                 Add(part);
             }
-            Expect(TokenKind.InterpolationEnd, "'\"'");
+            Expect(TokenKind.InterpolationEnd, "`\"`");
             return result ?? new StringLiteral("", From(start));
         }
 
@@ -2347,7 +2404,7 @@ namespace Antril.Syntax
                     bool isChecked = Next().Text == "checked";
                     Next();
                     var inner = ParseExpression();
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return new CheckedExpr(inner, isChecked, From(start));
                 }
                 case TokenKind.Identifier when token.Text == "effect" && Peek(1).Kind == TokenKind.OpenBrace:
@@ -2378,7 +2435,7 @@ namespace Antril.Syntax
                     Next();
                     Next();
                     var name = Expect(TokenKind.String, "the resource's name (a string)");
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return new ResourceLiteral(name.Value as string ?? "", From(start));
                 }
                 case TokenKind.Char:
@@ -2395,7 +2452,7 @@ namespace Antril.Syntax
                     Next();
                     Next();
                     var type = ParseType();
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return new DefaultExpr(type, From(start));
                 }
                 case TokenKind.Identifier when token.Text == "nameof" && Peek(1).Kind == TokenKind.OpenParen && NameOfType() is { } named:
@@ -2420,10 +2477,10 @@ namespace Antril.Syntax
                             var items = new List<Expr> { inner };
                             while (Accept(TokenKind.Comma))
                                 items.Add(ParseExpression());
-                            Expect(TokenKind.CloseParen, "')'");
+                            Expect(TokenKind.CloseParen, "`)`");
                             return new TupleExpr([.. items], From(start));
                         }
-                        Expect(TokenKind.CloseParen, "')'");
+                        Expect(TokenKind.CloseParen, "`)`");
                         // `(a <=> b) <=> c`: written in parentheses, so not a chain.
                         if (inner is OperatorExpr)
                             parenthesized.Add(inner);
@@ -2444,7 +2501,7 @@ namespace Antril.Syntax
                         if (!Accept(TokenKind.Comma))
                             break;
                     }
-                    Expect(TokenKind.CloseBracket, "']'");
+                    Expect(TokenKind.CloseBracket, "`]`");
                     return new ArrayLiteralExpr([.. elements], From(start));
                 }
                 case TokenKind.New:
@@ -2456,7 +2513,7 @@ namespace Antril.Syntax
                         var lengths = new List<Expr> { ParseExpression() };
                         while (Accept(TokenKind.Comma))
                             lengths.Add(ParseExpression());
-                        Expect(TokenKind.CloseBracket, "']'");
+                        Expect(TokenKind.CloseBracket, "`]`");
                         // `new i32[3][]`: three arrays (each null until made): the element type is what the brackets after say.
                         while (At(TokenKind.OpenBracket) && Peek(1).Kind is TokenKind.CloseBracket or TokenKind.Comma)
                         {
@@ -2464,7 +2521,7 @@ namespace Antril.Syntax
                             int rank = 1;
                             while (Accept(TokenKind.Comma))
                                 rank++;
-                            Expect(TokenKind.CloseBracket, "']'");
+                            Expect(TokenKind.CloseBracket, "`]`");
                             type = new ArrayTypeSyntax(type, rank, TextSpan.FromBounds(type.Span.Start, Previous.Span.End));
                             // `new i32[3][]?`: arrays that start null (an array of arrays starts zeroed).
                             if (At(TokenKind.Question))
@@ -2481,9 +2538,9 @@ namespace Antril.Syntax
                 case TokenKind.TypeOf or TokenKind.SizeOf:
                 {
                     Next();
-                    Expect(TokenKind.OpenParen, "'('");
+                    Expect(TokenKind.OpenParen, "`(`");
                     var type = ParseType();
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return token.Kind == TokenKind.TypeOf ? new TypeOfExpr(type, From(start)) : new SizeOfExpr(type, From(start));
                 }
                 default:
@@ -2492,7 +2549,7 @@ namespace Antril.Syntax
                         Next();
                         return new NameExpr(token.Text, [], token.Span);
                     }
-                    Error("AN0019", $"expected an expression, found {token}", token.Span);
+                    NoExpression(token);
                     if (token.Kind is not (TokenKind.EndOfFile or TokenKind.Semicolon or TokenKind.CloseBrace or TokenKind.CloseParen or TokenKind.HoleEnd or TokenKind.InterpolationEnd))
                         Next();
                     return new NullLiteral(new TextSpan(token.Span.Start, 0));
@@ -2534,19 +2591,19 @@ namespace Antril.Syntax
         /// <summary><c>{ A: p, B: q }</c> after an optional type.</summary>
         private Pattern ParsePropertyPattern(TypeSyntax? type, int start)
         {
-            Expect(TokenKind.OpenBrace, "'{'");
+            Expect(TokenKind.OpenBrace, "`{`");
             var members = new List<PropertySubpatternSyntax>();
             while (!At(TokenKind.CloseBrace) && !At(TokenKind.EndOfFile))
             {
                 int memberStart = position;
                 var name = Expect(TokenKind.Identifier, "a member name");
-                Expect(TokenKind.Colon, "':'");
+                Expect(TokenKind.Colon, "`:`");
                 var pattern = ParsePattern();
                 members.Add(new PropertySubpatternSyntax(name.Text, name.Span, pattern, From(memberStart)));
                 if (!Accept(TokenKind.Comma))
                     break;
             }
-            Expect(TokenKind.CloseBrace, "'}'");
+            Expect(TokenKind.CloseBrace, "`}`");
             return new PropertyPattern(type, [.. members], From(start));
         }
 
@@ -2605,7 +2662,7 @@ namespace Antril.Syntax
                 var items = new List<Pattern> { ParsePattern() };
                 while (Accept(TokenKind.Comma))
                     items.Add(ParsePattern());
-                Expect(TokenKind.CloseParen, "')'");
+                Expect(TokenKind.CloseParen, "`)`");
                 return items.Count == 1 ? items[0] : new PositionalPattern(null, [.. items], From(start));
             }
             if (At(TokenKind.OpenBrace))
@@ -2652,7 +2709,7 @@ namespace Antril.Syntax
                         while (Accept(TokenKind.Comma))
                             items.Add(ParsePattern());
                     }
-                    Expect(TokenKind.CloseParen, "')'");
+                    Expect(TokenKind.CloseParen, "`)`");
                     return new PositionalPattern(type, [.. items], From(start));
                 }
                 if (At(TokenKind.OpenBrace) && !primitive)

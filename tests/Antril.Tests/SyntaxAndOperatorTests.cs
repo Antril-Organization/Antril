@@ -214,7 +214,7 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
     public void Mistakes_of_declarations_are_one_diagnostic_each()
     {
         Refused("a conversion outside a type", "op (i64)(i32 m) => m;", "AN0022", "inside the type");
-        Refused("a property's body with braces of its own", "public class C { public: i32 P { foo { bar } } }", "AN0015", "found 'foo'");
+        Refused("a property's body with braces of its own", "public class C { public: i32 P { foo { bar } } }", "AN0015", "found `foo`");
         Refused("associativity given to a built-in operator", "public value V { public: i32 x; op +(V a, V b) : V associativity(Associativity.Right) => a; }", "AN1066", "`+` is built in");
         Refused("an associativity that is a number", "public value V { public: i32 x; op <+>(V a, V b) : V precedence(PrecedenceLevel.Additive) associativity(3) => a; }", "AN1069", "Associativity.Left");
         Refused("`derive` on a class's function", "public class C { public: derive F() : i32 => 1; }", "AN1425", "interface's function");
@@ -246,4 +246,60 @@ public sealed class SyntaxAndOperatorTests : CheckedTest
     [Fact]
     public void A_side_on_a_conversion_is_one_diagnostic() =>
         Refused("`left` on a conversion", "public value M { public: i64 c; left op (i64)(M m) => m.c; }", "AN0025", "`left` and `right`");
+
+    /// <summary>
+    /// What another language writes (`function`, `let`, `for`, `while`, `foreach`) is said the way Antril writes it, once,
+    /// and a `;` missing at the end of a line is said right after the line's last token, not on the next line.
+    /// </summary>
+    [Fact]
+    public void Another_languages_forms_say_how_Antril_writes_them()
+    {
+        (string Source, string Code, string Says, string What)[] cases =
+        [
+            ("function F() { }", "AN0044", "Antril has no `function`", "`function`"),
+            ("fn F() { }", "AN0044", "Antril has no `fn`", "`fn`"),
+            ("def F() { }", "AN0044", "Antril has no `def`", "`def`"),
+            ("F() { let x = 1; }", "AN0044", "`var x = 1;`", "`let`"),
+            ("F() { let mut x: i32 = 1; }", "AN0044", "Antril has no `let`", "`let mut` with a type"),
+            ("F() { for (i32 i = 0; i < 3; i++) { } }", "AN0044", "`loop (i32 i = 0..n)", "`for`"),
+            ("F(i32[] a) { foreach (i32 x in a) { } }", "AN0044", "`loop (T item in items)", "`foreach`"),
+            ("F() { while (true) { } }", "AN0044", "`loop (condition)", "`while`"),
+        ];
+        foreach (var (source, code, says, what) in cases)
+        {
+            var result = ProgramRun.Compile(source);
+            string all = ProgramRun.Said(result);
+            Check($"{code}: {what}", result.Diagnostics.Count == 1 && result.Diagnostics[0].Code == code && all.Contains(says, StringComparison.Ordinal), all);
+        }
+        // The messages say what was expected where, and what to write.
+        foreach (var (source, code, says) in new[]
+        {
+            ("F() { i32 x = ; }", "AN0019", "expected an expression after `=`, found `;`"),
+            ("F() { str s = \"open; }", "AN0004", "this string has no closing `\"` before the end of the line"),
+            ("F() { i32 x = 12abc; }", "AN0003", "invalid number `12abc`: a number is digits and a suffix"),
+            ("public static 42", "AN0014", "expected a declaration after `public static`, found `42`"),
+            ("class C { public: i32 P { go; } }", "AN0015", "expected `get` or `set` in a property's braces (`{ get; set; }`), found `go`"),
+            ("class C { 42 }", "AN0012", "expected a declaration (a function, a field, a type, a namespace), found `42`"),
+        })
+        {
+            var result = ProgramRun.Compile(source);
+            string all = ProgramRun.Said(result);
+            Check($"{code}: {says}", result.Diagnostics.Any(d => d.Code == code && d.Message.Contains(says, StringComparison.Ordinal)), all);
+        }
+        var missing = ProgramRun.Compile("F()\n{\n    i32 x = 1\n    i32 y = 2;\n}");
+        Check("a `;` missing at a line's end: said after that line's last token", missing.Diagnostics.Count == 1
+            && missing.Diagnostics[0].Source.LineColumn(missing.Diagnostics[0].Span.Start) == (4, 14)
+            && missing.Diagnostics[0].Message.Contains("after `1`", StringComparison.Ordinal), ProgramRun.Said(missing));
+        // One mistake, one error: what the parser expected next at the same place is not said again, and what follows is read.
+        string[] once = ["F() { Foo(1, ; i32 y = 2; }", "F() { i32 x = (1 + ; }\nG() { }", "class C { public: M( { } N() { } }", "F() { i32[] a = [1, 2; i32 y = 2; }", "F() { if (x > ) { } i32 y = 2; }"];
+        foreach (string broken in once)
+        {
+            var result = ProgramRun.Compile(broken);
+            Check($"one error for one mistake: {broken}", result.Diagnostics.Count == 1, ProgramRun.Said(result));
+        }
+        var two = ProgramRun.Compile("class C { public: i32 x = ; M() { } N() : i32 => 1 }\nH() { }");
+        Check("two mistakes in a class, two errors (the members between them are read)", two.Diagnostics.Count == 2, ProgramRun.Said(two));
+        var bare = ProgramRun.Compile("F()\n{\n    return\n}");
+        Check("a `return` with nothing after it: only its `;` is missing", bare.Diagnostics.Count == 1 && bare.Diagnostics[0].Message.Contains("after `return`", StringComparison.Ordinal), ProgramRun.Said(bare));
+    }
 }
