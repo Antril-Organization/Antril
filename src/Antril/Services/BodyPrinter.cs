@@ -617,7 +617,8 @@ namespace Antril.Services
                 case H.ConversionKind.Numeric when Widening(c.Value.Type, c.Type):
                     return Expr(c.Value, minimum);
                 case H.ConversionKind.Unwrap when c.Value is H.LocalExpr or H.ParamExpr or H.FieldExpr or H.PropertyExpr:
-                    return Expr(c.Value, 15) + ".Value";
+                    // `.Value` is a nullable number's; an object, an `any` or a value checked not null reads with `!`.
+                    return Expr(c.Value, 15) + (c.Type is H.PrimitiveType ? ".Value" : "!");
                 default:
                     return Wrap($"({Type(c.Type)}){Expr(c.Value, 14)}", 14, minimum);
             }
