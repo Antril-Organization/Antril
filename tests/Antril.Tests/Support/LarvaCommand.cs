@@ -24,7 +24,12 @@ internal static class LarvaCommand
         };
         start.ArgumentList.Add(Repositories.LarvaCli);
         foreach (var argument in arguments)
+        {
             start.ArgumentList.Add(argument);
+            // The programs of these tests are the optimized ones (LLVM at -O3), which have the most that can go wrong.
+            if (start.ArgumentList.Count == 2 && argument is ("build" or "run"))
+                start.ArgumentList.Add("--release");
+        }
         foreach (var (name, value) in environment ?? new Dictionary<string, string>())
             start.Environment[name] = value;
         using var process = Process.Start(start)!;
