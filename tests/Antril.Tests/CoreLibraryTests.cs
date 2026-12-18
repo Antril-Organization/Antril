@@ -1862,6 +1862,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 return s.Turns;
             }
 
+            public async NoteAfter(List<i32> order, i32 milliseconds) : Task
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(milliseconds));
+                order.Add(milliseconds);
+            }
+
             public DelayWhileYielding() : i32
             {
                 // A task that yields in a loop must not keep a Task.Delay from finishing.
@@ -1870,15 +1876,18 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 i32 turns = StopAfter(s, 20).Result;
                 spin.Wait();
                 i32 r = turns > 0 && spin.IsCompleted && s.Turns == turns ? 1 : 0;
-                // Two delays due in order while another task yields.
+                // Two delays finish in order while another task yields: also when a busy machine holds this thread until both
+                // are due (so their order is looked at, not the turns between them).
                 Spinner s2 = new Spinner();
                 Task spin2 = s2.Spin();
-                Task<i32> late = StopAfter(s2, 30);
-                i32 early = StopAfter(s2, 5).Result;
-                s2.Stop = false;
-                i32 after = late.Result;
+                List<i32> order = new List<i32>();
+                Task late = NoteAfter(order, 30);
+                Task early = NoteAfter(order, 5);
+                late.Wait();
+                early.Wait();
+                s2.Stop = true;
                 spin2.Wait();
-                return r + (early > 0 && after > early ? 10 : 0);
+                return r + (order.Count == 2 && order[0] == 5 && order[1] == 30 && s2.Turns > 0 ? 10 : 0);
             }
 
             public TaskRuns() : i32
