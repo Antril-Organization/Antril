@@ -213,7 +213,14 @@ namespace Antril.Syntax
 
     public abstract record Stmt(TextSpan Span) : Node(Span);
 
-    public sealed record BlockStmt(Stmt[] Statements, TextSpan Span) : Stmt(Span);
+    public sealed record BlockStmt(Stmt[] Statements, TextSpan Span) : Stmt(Span)
+    {
+        /// <summary>The field this is the copy for, of a <c>static loop (field …)</c>: where the copy's errors are told when the loop is a library's.</summary>
+        public FieldPlace? Copied { get; init; }
+    }
+
+    /// <summary>A field as its type writes it.</summary>
+    public sealed record FieldPlace(string Name, SourceText Source, TextSpan Span);
 
     /// <summary>
     /// <c>static loop (E in T) body</c> in a variadic template: the body once per type of the pack, with <c>E</c> that type

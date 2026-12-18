@@ -614,6 +614,23 @@ namespace Antril.Binding
 
         // ── Statements ─────────────────────────────────────
 
+        /// <summary>The copy of a field loop's body for one field: what is wrong with it, when the loop is a library's, is told at the field.</summary>
+        private H.Stmt FieldCopy(BlockStmt copy, FieldPlace field)
+        {
+            int before = bag.Count;
+            var bound = Block(copy);
+            var seen = new HashSet<string>();
+            for (int i = before; i < bag.Count; i++)
+            {
+                if (!bag[i].Source.FromLibrary)
+                    continue;
+                bag[i] = bag[i] with { Source = field.Source, Span = field.Span, Message = $"the field `{field.Name}`: {bag[i].Message}", Fixes = [] };
+                if (!seen.Add(bag[i].Code + bag[i].Message))
+                    bag.RemoveAt(i--);
+            }
+            return bound;
+        }
+
         private H.BlockStmt Block(BlockStmt block)
         {
             Push(block.Span);
@@ -642,6 +659,8 @@ namespace Antril.Binding
         {
             switch (statement)
             {
+                case BlockStmt { Copied: { } field } copy:
+                    return FieldCopy(copy, field);
                 case BlockStmt block:
                     return Block(block);
                 case StaticLoopStmt { Field: not null } fieldLoop:
