@@ -268,6 +268,9 @@ namespace Antril.Binding
             }
             var nonNull = type is H.NullableType { Inner: var held } ? held : type;
             // `any`: the constant in its own type (an `i32`, a `str`, an enum…), boxed where the attribute is made.
+            if (IsAnything(type) && expression is ConditionalExpr conditional)
+                return Constant(conditional.Condition, H.HirType.Bool, scope, new DiagnosticBag(), null) is H.BoolConstant { Value: var chosen }
+                    ? AttributeConstant(chosen ? conditional.Then : conditional.Else, type, scope) : null;
             if (IsAnything(type))
                 return expression is TypeOfExpr && Types.GetValueOrDefault("System.Type") is { } described ? AttributeConstant(expression, described.Type, scope)
                     : ConstantOf(expression, scope, new DiagnosticBag(), null)?.Value;

@@ -3544,6 +3544,8 @@ namespace Antril.Binding
         {
             switch (expression)
             {
+                case IntegerLiteral { Suffix: { } suffix } i:
+                    return PrimitiveNamed(suffix) is { } written && Fits(i.Value, written) ? (new H.IntegerConstant(i.Value, written), H.HirType.Of(written)) : null;
                 case IntegerLiteral i:
                 {
                     var kind = new[] { H.Primitive.I32, H.Primitive.I64, H.Primitive.U64, H.Primitive.I128, H.Primitive.U128, H.Primitive.I256, H.Primitive.U256 }

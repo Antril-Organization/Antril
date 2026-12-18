@@ -211,5 +211,44 @@ public sealed class TestCommandTests : CheckedTest
         File.WriteAllText(source, "F<T>(T a, T[] b) : i32 => 1;\nF<T>(T[] a, T b) : i32 => 2;\nMain() { F([1], [1]); }\n");
         var (tieCode, tie) = LarvaCommand.RunAsGiven(NoExtras, root, "build", "--check", source);
         Check("two generic overloads where neither says more are still ambiguous or take nothing", tieCode == 1 && (tie.Contains("AN2058") || tie.Contains("AN2057")), tie);
+        // `Base<Box<i32>>`'s first parameter is a `Box<i32>?`, not `Derived<i32>`'s `i32?`: neither says more.
+        File.WriteAllText(source, """
+            class Box<T> { }
+            class Base<T> { public: F<U>(T? a, U b) : i32 => 1; }
+            class Derived<T> : Base<Box<T>> { public: F<U>(T? a, Box<U> b) : i32 => 2; }
+            Main() { new Derived<i32>().F(null, new Box<i32>()); }
+            """);
+        (tieCode, tie) = LarvaCommand.RunAsGiven(NoExtras, root, "build", "--check", source);
+        Check("the declaring types' arguments count when two overloads are compared", tieCode == 1 && tie.Contains("AN2058"), tie);
+    }
+
+    /// <summary>An attribute's `any` argument: a constant in the type it is written in.</summary>
+    [Fact]
+    public void An_attribute_s_any_argument_keeps_its_type()
+    {
+        string source = Path.Combine(root, "any.ant"), exe = Path.Combine(root, Platform.Exe("any"));
+        Directory.CreateDirectory(root);
+        File.WriteAllText(source, """
+            import System;
+            import System.Reflection;
+
+            attribute Holds { public: any Value; new(any Value); }
+            [Holds(1)] class A { }
+            [Holds(1u8)] class B { }
+            [Holds(true ? 2i64 : 1)] class C { }
+            [Holds(false ? typeof(i32) : typeof(str))] class D { }
+            Show(Type type)
+            {
+            	any held = ((HoldsAttribute)type.GetCustomAttributes(typeof(HoldsAttribute))[0]).Value;
+            	Console.WriteLine(held is Type t ? "typeof " + t.Name : held.GetType().Name);
+            }
+            Main() { Show(typeof(A)); Show(typeof(B)); Show(typeof(C)); Show(typeof(D)); }
+            """);
+        var (code, text) = LarvaCommand.RunAsGiven(NoExtras, root, "build", "-o", exe, source);
+        string shown = code == 0 ? LarvaCommand.Execute(exe).ReplaceLineEndings("\n") : text;
+        Check("i32, u8, i64 and a type", shown == "Int32\nUInt8\nInt64\ntypeof String\n", shown);
+        File.WriteAllText(source, "import System;\nattribute Holds { public: any Value; new(any Value); }\n[Holds(300u8)] class A { }\nMain() { }\n");
+        (code, text) = LarvaCommand.RunAsGiven(NoExtras, root, "build", "--check", source);
+        Check("a literal its suffix does not fit is no constant", code == 1 && text.Contains("AN1060"), text);
     }
 }
