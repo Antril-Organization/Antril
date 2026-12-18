@@ -174,6 +174,10 @@ namespace Antril.Pack
                     (file, line, column) = inView;
                     text = $"{file}({line},{column}): {(diagnostic.IsError ? "error" : "warning")} {diagnostic.Code}: {diagnostic.Message}";
                 }
+                // The other places it is about, each a line of its own under it.
+                foreach (var place in diagnostic.Related)
+                    text += "\n  " + (views?.InView(diagnostic with { Source = place.Source, Span = place.Span }) is { } at
+                        ? $"{at.File}({at.Line},{at.Column}): note: {place.Message}" : place.ToString());
                 diagnostics.Add((JsonNode)new JsonObject
                 {
                     ["text"] = text,
@@ -346,7 +350,7 @@ namespace Antril.Pack
                 if (problem.Related.Count > 0)
                     diagnostic["relatedInformation"] = new JsonArray([.. problem.Related.Select(r => (JsonNode)new JsonObject
                     {
-                        ["location"] = new JsonObject { ["uri"] = uri, ["range"] = Range(r.Line - 1, r.Column - 1, r.EndLine - 1, r.EndColumn - 1) },
+                        ["location"] = new JsonObject { ["uri"] = r.Path is null ? uri : UriOf(r.Path), ["range"] = Range(r.Line - 1, r.Column - 1, r.EndLine - 1, r.EndColumn - 1) },
                         ["message"] = r.Message,
                     })]);
                 if (problem.Fixes.Count > 0)
@@ -362,6 +366,16 @@ namespace Antril.Pack
                 diagnostics.Add((JsonNode)diagnostic);
             }
             return diagnostics;
+        }
+
+        /// <summary>The URI of a file: the editor's own for one it has open, else made from its path.</summary>
+        private string UriOf(string path)
+        {
+            string full = Path.GetFullPath(path);
+            foreach (var (uri, open) in analysisPath)
+                if (string.Equals(Path.GetFullPath(open), full, StringComparison.OrdinalIgnoreCase))
+                    return uri;
+            return new Uri(full).AbsoluteUri;
         }
 
         /// <summary>The document analyzed with the program's views: a view's code, or a source a view's code joins.</summary>

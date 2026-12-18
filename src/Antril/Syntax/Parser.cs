@@ -196,7 +196,7 @@ namespace Antril.Syntax
                 return new Token(kind, new TextSpan(Previous.Span.End, 0), "");
             }
             if (Error("AN0010", $"expected {what}, found {Current}", Current.Span) && kind == TokenKind.CloseBrace && At(TokenKind.EndOfFile) && Unclosed() is { } open)
-                diagnostics.Relate(open.Span, "this `{` is not closed");
+                diagnostics.Relate(source, open.Span, "this `{` is not closed");
             return new Token(kind, new TextSpan(Current.Span.Start, 0), "");
         }
 

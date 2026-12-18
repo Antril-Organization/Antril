@@ -90,6 +90,16 @@ public sealed class LanguageProtocolTests : CheckedTest
             && first["code"]!.GetValue<string>().StartsWith("AN", StringComparison.Ordinal) && first["line"]!.GetValue<int>() == 2 && first["column"]!.GetValue<int>() == 10
             && first["file"]!.GetValue<string>().EndsWith("Bad.ant", StringComparison.Ordinal) && first["text"]!.GetValue<string>().Contains("missing"), Diagnostics(bad));
 
+        // The other place a mistake is about: a note under it, and the editor's related information, with that file's URI.
+        string one = Path.Combine(root, "One.ant"), two = Path.Combine(root, "Two.ant");
+        File.WriteAllText(one, "public interface IArea { Area() : i32; }");
+        const string shape = "public class Shape : IArea { }";
+        var noted = (JsonObject)Ask("compile", new JsonObject { ["name"] = "Noted", ["sources"] = new JsonArray(new JsonObject { ["path"] = one }, Text(two, shape)), ["references"] = new JsonArray(Core()) })!;
+        Check("the command line gets the other place as a note", Diagnostics(noted).EndsWith($"\n  {one}(1,26): note: `IArea` asks for it here", StringComparison.Ordinal), Diagnostics(noted));
+        var related = Analyze("file:///two.ant", two, shape, new JsonObject { ["others"] = new JsonArray(one) }).FirstOrDefault()?["relatedInformation"]?[0];
+        Check("the editor gets the other file's place", related?["location"]?["uri"]?.GetValue<string>() == new Uri(one).AbsoluteUri
+            && related["location"]!["range"]!["start"]!["character"]!.GetValue<int>() == 25, related?.ToJsonString() ?? "none");
+
         // A source given by its path alone is read from disk.
         string onDisk = Path.Combine(root, "Disk.ant");
         File.WriteAllText(onDisk, "Twice(i32 n) : i32 => n * 2;");

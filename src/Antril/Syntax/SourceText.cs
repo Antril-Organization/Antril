@@ -22,6 +22,9 @@ namespace Antril.Syntax
         public string Text { get; }
         public string Path { get; }
 
+        /// <summary>A piece of text a compiled library carries (a `derive` interface, a variadic template): no file to open.</summary>
+        public bool FromLibrary { get; init; }
+
         /// <summary>
         /// Where code the pack wrote for a view (a .view file's members) starts: from there types may be named by an
         /// expression's, <c>$type(expr)</c> and <c>$element(collection)</c>, which nobody writes by hand.
@@ -87,8 +90,16 @@ namespace Antril.Syntax
 
     public enum DiagnosticSeverity : byte { Error, Warning }
 
-    /// <summary>Another place a diagnostic is about (the `{` a missing `}` closes), with what it is there.</summary>
-    public sealed record RelatedPlace(TextSpan Span, string Message);
+    /// <summary>Another place a diagnostic is about (the `{` a missing `}` closes, the first declaration of a name), in its file or in another, with what it is there.</summary>
+    public sealed record RelatedPlace(SourceText Source, TextSpan Span, string Message)
+    {
+        /// <summary>As a note under the diagnostic: <c>file(line,column): note: message</c>.</summary>
+        public override string ToString()
+        {
+            var (line, column) = Source.LineColumn(Span.Start);
+            return $"{Source.Path}({line},{column}): note: {Message}";
+        }
+    }
 
     /// <summary>An edit that fixes what a diagnostic says: <see cref="Text"/> in place of <see cref="Span"/> (an editor's quick fix).</summary>
     public sealed record SuggestedFix(string Title, TextSpan Span, string Text);
@@ -97,7 +108,7 @@ namespace Antril.Syntax
     {
         public bool IsError => Severity == DiagnosticSeverity.Error;
 
-        /// <summary>Other places of the same file the diagnostic is about.</summary>
+        /// <summary>Other places the diagnostic is about.</summary>
         public IReadOnlyList<RelatedPlace> Related { get; init; } = [];
 
         /// <summary>The edits that fix it, the likeliest first.</summary>
@@ -126,11 +137,11 @@ namespace Antril.Syntax
                 this[^1] = this[^1] with { Fixes = [.. this[^1].Fixes, new SuggestedFix(title, span, text)] };
         }
 
-        /// <summary>Another place the diagnostic reported last is about.</summary>
-        public void Relate(TextSpan span, string message)
+        /// <summary>Another place the diagnostic reported last is about (not a compiled library's: it has no file to open).</summary>
+        public void Relate(SourceText source, TextSpan span, string message)
         {
-            if (Count > 0)
-                this[^1] = this[^1] with { Related = [.. this[^1].Related, new RelatedPlace(span, message)] };
+            if (Count > 0 && !source.FromLibrary)
+                this[^1] = this[^1] with { Related = [.. this[^1].Related, new RelatedPlace(source, span, message)] };
         }
 
         /// <summary>
