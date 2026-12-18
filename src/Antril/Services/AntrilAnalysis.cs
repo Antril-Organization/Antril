@@ -1311,7 +1311,8 @@ namespace Antril.Services
                 return diagnostic;
             if (diagnostic.Code is not ("AN1002" or "AN1004" or "AN1020" or "AN1030" or "AN1031") || diagnostic.Related.FirstOrDefault(r => r.Source == source) is not { } first)
                 return null;
-            return diagnostic with { Source = source, Span = first.Span, Fixes = [], Related = [new RelatedPlace(diagnostic.Source, diagnostic.Span, "the other declaration is here")] };
+            return diagnostic with { Source = source, Span = first.Span, Fixes = [],
+                Related = diagnostic.Source.FromLibrary ? [] : [new RelatedPlace(diagnostic.Source, diagnostic.Span, "the other declaration is here")] };
         }
     }
 }

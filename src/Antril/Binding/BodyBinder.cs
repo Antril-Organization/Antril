@@ -555,7 +555,7 @@ namespace Antril.Binding
             if (parameters.ContainsKey(name))
             {
                 Error("AN2004", $"`{name}` is a parameter of this function", span);
-                if (method.Function?.Parameters.FirstOrDefault(p => p.Name == name) is { } parameter)
+                if ((method.Function?.Parameters ?? method.Constructor?.Parameters)?.FirstOrDefault(p => p.Name == name) is { } parameter)
                     Relate("AN2004", (method.Scope.Source, parameter.Span), "the parameter is here");
             }
             if (name == "this")
@@ -2933,14 +2933,14 @@ namespace Antril.Binding
                 else
                     Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))})" + Candidates(), span);
                 if (applicable.Count > 1)
-                    foreach (var candidate in applicable.Take(5))
+                    foreach (var candidate in applicable.Where(m => Binder.PlaceOf(m) is not null).Take(5))
                         Relate("AN2057", Binder.PlaceOf(candidate), $"`{Head(candidate, applicable.IndexOf(candidate))}` is here");
                 return null;
             }
             if (tie)
             {
                 Error("AN2058", $"the call to {what} is ambiguous: say the argument types (with casts)", span);
-                foreach (int c in tied.Take(5))
+                foreach (int c in tied.Where(c => Binder.PlaceOf(applicable[c]) is not null).Take(5))
                     Relate("AN2058", Binder.PlaceOf(applicable[c]), $"`{Head(applicable[c], c)}` takes them");
                 return null;
             }

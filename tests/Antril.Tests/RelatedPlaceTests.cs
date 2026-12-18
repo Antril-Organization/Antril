@@ -31,8 +31,10 @@ public sealed class RelatedPlaceTests : CheckedTest
         ("AN1045", "public interface I { i32 N { get; } }\npublic class A : I { }\nMain() { }", [("N { get; } }", "`I` asks for it here")]),
         ("AN2003", "Main() { i32 x = 1; i32 x = 2; }", [("x = 1", "`x` is declared here first")]),
         ("AN2004", "F(i32 x) { i32 x = 2; }\nMain() { F(1); }", [("i32 x) {", "the parameter is here")]),
+        ("AN2004", "public class A { public: new(i32 x) { i32 x = 0; } }\nMain() { }", [("i32 x) {", "the parameter is here")]),
         ("AN2152", "public record value P { public: i32 X; }\nF(P p) : P => p with { X = 2, X = 3 };\nMain() { }", [("X = 2", "the first one is here")]),
         ("AN2057", "F(i32 a) { }\nF(str a) { }\nMain() { F(true); }", [("F(i32 a)", "`F(i32 a)` is here"), ("F(str a)", "`F(str a)` is here")]),
+        ("AN2057", "public class A { public: new(i32 x) { } new(bool x) { } }\nMain() { new A(\"\"); }", [("new(i32 x)", "`.new(i32 x)` is here"), ("new(bool x)", "`.new(bool x)` is here")]),
         ("AN2058", "public interface I { }\npublic interface J { }\npublic class A : I, J { public: new() { } }\nF(I a) { }\nF(J a) { }\nMain() { F(new A()); }",
             [("F(I a)", "`F(I a)` takes them"), ("F(J a)", "`F(J a)` takes them")]),
         ("AN1085", "import System.Text as T;\nimport System.Collections as T;\nMain() { }", [("T;\nimport System.Collections", "`T` is imported here first")]),
@@ -61,6 +63,25 @@ public sealed class RelatedPlaceTests : CheckedTest
         var result = ProgramRun.Compile("public class A : IComparable<A> { }\nMain() { }");
         var missing = result.Diagnostics.FirstOrDefault(d => d.Code == "AN1045");
         Check("an interface of System.Core: said, with no place in the sources", missing is { Related.Count: 0 }, ProgramRun.Said(result));
+    }
+
+    [Fact]
+    public void What_a_library_wrote_for_the_program_has_no_place_either()
+    {
+        var shapes = AntrilCompiler.Compile([new SourceText("""
+            // what every shape has, written once for all of them, in a file the program does not have
+            public interface IShape { derive Scale(i32 a) { } }
+            public class Many { public: new() { } F(i8 a) { } F(i16 a) { } F(i32 a) { } F(i64 a) { } F(u8 a) { } }
+            """, "shape.ant")], [CoreLibrary.Read()], "Shapes").Assembly!;
+        const string use = "public class A : IShape { i32 Scale; }\npublic class B : Many { public: new() { } F(str a) { } }\nMain() { new B().F(true); }";
+        var source = new SourceText(use, "use.ant");
+        var said = AntrilCompiler.Compile([source], [CoreLibrary.Read(), shapes], "Uses").Diagnostics;
+        var none = said.FirstOrDefault(d => d.Code == "AN2057");
+        Check("the program's candidate is shown however many the library has before it", none?.Related is [var only] && only.Source == source
+            && use[only.Span.Start..].StartsWith("F(str", StringComparison.Ordinal), $"{string.Join("; ", said)}: {string.Join("; ", none?.Related ?? [])}");
+        var clash = new AntrilWorkspace([CoreLibrary.Read(), shapes]).Analyze(source, []).Problems.Where(p => p.Code == "AN1031").ToList();
+        Check("a derived function over the program's field: the editor says it, with no link to the library's text", clash is [{ Related.Count: 0 }],
+            string.Join("; ", clash.Select(p => $"{p}: {string.Join("; ", p.Related)}")));
     }
 
     [Fact]

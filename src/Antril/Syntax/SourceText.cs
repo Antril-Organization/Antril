@@ -137,10 +137,10 @@ namespace Antril.Syntax
                 this[^1] = this[^1] with { Fixes = [.. this[^1].Fixes, new SuggestedFix(title, span, text)] };
         }
 
-        /// <summary>Another place the diagnostic reported last is about.</summary>
+        /// <summary>Another place the diagnostic reported last is about (not a compiled library's: it has no file to open).</summary>
         public void Relate(SourceText source, TextSpan span, string message)
         {
-            if (Count > 0)
+            if (Count > 0 && !source.FromLibrary)
                 this[^1] = this[^1] with { Related = [.. this[^1].Related, new RelatedPlace(source, span, message)] };
         }
 

@@ -153,6 +153,7 @@ namespace Antril.Binding
                 // A `derive` member's copy was written in the interface's file (a method's scope is already that one).
                 PropertySymbol { Declaration: { } d } p => (Derive.OriginOf(d)?.Unit.Source ?? p.Owner.Scope.Source, d.NameSpan),
                 MethodSymbol { Function: { } f } m => (m.Scope.Source, f.NameSpan),
+                MethodSymbol { Constructor: { } c } m => (m.Scope.Source, c.HeadSpan),
                 _ => null,
             };
             return place is { Source.FromLibrary: true } ? null : place;
