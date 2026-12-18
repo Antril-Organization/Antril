@@ -229,7 +229,7 @@ public sealed class LanguagePackTests : CheckedTest
         string queen = Path.Combine(projects, "Configured", "project.queen");
         string text = File.Exists(queen) ? File.ReadAllText(queen) : "";
         Check("larva new writes a BUILD chunk with the defaults in effect (the borrow checker off, the optimization set)",
-            newCode == 0 && text.Contains("chunk BUILD:") && text.Contains("borrowcheck: off") && text.Contains("optimization: 1") && text.Contains("backend: llvm") && !text.Contains("hive.provider"), newText + text);
+            newCode == 0 && text.Contains("chunk BUILD:") && text.Contains("borrowcheck: off") && text.Contains("optimization: 1") && !text.Contains("backend:") && !text.Contains("hive.provider"), newText + text);
         string keyFile = Path.Combine(projects, "signing.key");
         var (keyCode, keyText) = LarvaIn(environment, projects, "hive", "key", "-o", keyFile);
         Check("larva hive is the packager: `larva hive key` writes a signing key", keyCode == 0 && File.Exists(keyFile) && keyText.Contains("fingerprint"), keyText);
