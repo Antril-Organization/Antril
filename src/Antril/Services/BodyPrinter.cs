@@ -619,6 +619,9 @@ namespace Antril.Services
                 case H.ConversionKind.Unwrap when c.Value is H.LocalExpr or H.ParamExpr or H.FieldExpr or H.PropertyExpr:
                     // `.Value` is a nullable number's; an object, an `any` or a value checked not null reads with `!`.
                     return Expr(c.Value, 15) + (c.Type is H.PrimitiveType ? ".Value" : "!");
+                // A null pointer: the cast would need unsafe code.
+                case not H.ConversionKind.Numeric when c.Type is H.PointerType && c.Value is H.LiteralExpr { Value: H.IntegerConstant { Value.IsZero: true } }:
+                    return "null";
                 default:
                     return Wrap($"({Type(c.Type)}){Expr(c.Value, 14)}", 14, minimum);
             }
