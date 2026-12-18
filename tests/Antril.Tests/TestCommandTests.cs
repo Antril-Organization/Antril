@@ -151,6 +151,46 @@ public sealed class TestCommandTests : CheckedTest
         Check("a project without tests: exit code 2", emptyCode == 2 && empty.Contains("no tests"), empty);
     }
 
+    /// <summary>Tests on several threads whose tasks and timers are the scheduler's, in a project called `test`, in a `System.…` namespace.</summary>
+    [Fact]
+    public void Tests_on_threads_wait_for_tasks_and_timers()
+    {
+        string folder = Project("test", """
+            import System;
+            import System.Testing;
+            import System.Threading.Tasks;
+
+            into namespace System.Mine
+            {
+            	class Waiting
+            	{
+            		public:
+            			[Case(1)] [Case(2)] [Case(3)] [Case(4)]
+            			Blocks(i32 n)
+            			{
+            				Task.Run(() => { Task.Delay(TimeSpan.FromMilliseconds(5)).Wait(); }).Wait();
+            				Task.Delay(TimeSpan.FromMilliseconds(5)).Wait();
+            				Later(n).Wait();
+            			}
+            			[Test] Fails() : Task { Task task = new Task(); task.Fail("only a text"); return task; }
+            			Dispose(bool all) { Assert.Fail("not this one"); }
+            			Dispose() { }
+            	}
+            	async Later(i32 n) : Task { await Task.Yield(); await Task.Delay(TimeSpan.FromMilliseconds(n)); }
+            	[Case(1e300)] TooLarge(f32 x) { }
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(folder, "bin"));
+        if (!OperatingSystem.IsWindows())
+            File.WriteAllText(Path.Combine(folder, "bin", "test"), "the program");
+        foreach (string jobs in (string[])["4", "1"])
+        {
+            var (code, text) = Larva(folder, "test", "--jobs", jobs);
+            Check($"--jobs {jobs}: none hangs, what is no Exception is told, the Dispose without parameters is called", code == 1 && text.Contains("4 passed, 2 failed")
+                && text.Contains("threw only a text") && text.Contains("the value is not a f32"), text);
+        }
+    }
+
     /// <summary>The values of a type parameter compare as their type does; of two generic overloads the more specific is called.</summary>
     [Fact]
     public void Generic_code_compares_values_and_picks_the_more_specific_overload()
