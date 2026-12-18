@@ -17,7 +17,7 @@ public sealed class LanguagePackTests : CheckedTest
     private readonly string root = TestEnvironment.TempFolder("languages");
 
     private static (int Code, string Output) LarvaIn(IReadOnlyDictionary<string, string>? environment, string? folder, params string[] arguments) =>
-        LarvaCommand.Run(environment, folder, arguments);
+        LarvaCommand.RunAsGiven(environment, folder, arguments);
 
     private static (int Code, string Output) Larva(params string[] arguments) => LarvaIn(null, null, arguments);
 
