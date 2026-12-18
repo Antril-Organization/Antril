@@ -187,6 +187,13 @@ namespace Antril.Binding
             return false;
         }
 
+        /// <summary>Another place the diagnostic just reported is about (nothing when <paramref name="code"/> was left unsaid).</summary>
+        private void Relate(string code, (SourceText Source, TextSpan Span)? place, string message)
+        {
+            if (place is { } at && bag.Count > 0 && bag[^1].Code == code)
+                bag.Relate(at.Source, at.Span, message);
+        }
+
         private H.Expr Failed(string code, string message, TextSpan span)
         {
             Error(code, message, span);
@@ -537,14 +544,20 @@ namespace Antril.Binding
         {
             foreach (var level in scopes)
             {
-                if (level.ContainsKey(name))
+                if (level.TryGetValue(name, out int declared))
                 {
                     Error("AN2003", $"`{name}` is already declared here", span);
+                    if (localSpans.TryGetValue(declared, out var first))
+                        Relate("AN2003", (source, first), $"`{name}` is declared here first");
                     break;
                 }
             }
             if (parameters.ContainsKey(name))
+            {
                 Error("AN2004", $"`{name}` is a parameter of this function", span);
+                if ((method.Function?.Parameters ?? method.Constructor?.Parameters)?.FirstOrDefault(p => p.Name == name) is { } parameter)
+                    Relate("AN2004", (method.Scope.Source, parameter.Span), "the parameter is here");
+            }
             if (name == "this")
                 Error("AN2153", "`this` is the object a method runs on: a variable is named otherwise", span);
             locals.Add(new H.HirLocal(name, IsError(type) ? H.HirType.I32 : type));
@@ -552,10 +565,10 @@ namespace Antril.Binding
             if (IsError(type))
                 unknownLocals.Add(index);
             scopes[^1][name] = index;
-            if (recorder is not null && !name.StartsWith('$'))
+            if (!name.StartsWith('$'))
             {
-                recorder.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false) { Const = isConst });
                 localSpans[index] = span;
+                recorder?.Add(new RecordedLocal(source, name, type, span, containers[^1], Parameter: false) { Const = isConst });
             }
             return index;
         }
@@ -563,7 +576,7 @@ namespace Antril.Binding
         /// <summary>The loop statement <see cref="Looping"/> is binding (its own case binds it then).</summary>
         private Stmt? looping;
 
-        /// <summary>Where each local is declared (recorded locals only).</summary>
+        /// <summary>Where each local is declared (not the compiler's own).</summary>
         private Dictionary<int, TextSpan> localSpans = [];
 
         private int? LookupLocal(string name)
@@ -2869,6 +2882,7 @@ namespace Antril.Binding
             int best = -1;
             int bestCost = int.MaxValue;
             bool tie = false;
+            var tied = new List<int>();
             for (int c = 0; c < applicable.Count; c++)
             {
                 if (methodArguments[c] is null)
@@ -2896,6 +2910,7 @@ namespace Antril.Binding
                     }
                     else if (bestGeneric == generic)
                     {
+                        tied = tie ? [.. tied, c] : [best, c];
                         tie = true;
                     }
                 }
@@ -2917,11 +2932,16 @@ namespace Antril.Binding
                     Error("AN2093", $"the type arguments of {what} cannot be inferred from ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))}): write them (`{what.Trim('`')}<…>(…)`)", span);
                 else
                     Error("AN2057", $"no {what} takes ({string.Join(", ", bound.Select(b => b is null ? "an empty array" : Show(b.Type)))})" + Candidates(), span);
+                if (applicable.Count > 1)
+                    foreach (var candidate in applicable.Where(m => Binder.PlaceOf(m) is not null).Take(5))
+                        Relate("AN2057", Binder.PlaceOf(candidate), $"`{Head(candidate, applicable.IndexOf(candidate))}` is here");
                 return null;
             }
             if (tie)
             {
                 Error("AN2058", $"the call to {what} is ambiguous: say the argument types (with casts)", span);
+                foreach (int c in tied.Where(c => Binder.PlaceOf(applicable[c]) is not null).Take(5))
+                    Relate("AN2058", Binder.PlaceOf(applicable[c]), $"`{Head(applicable[c], c)}` takes them");
                 return null;
             }
             BindEmpties(best);
@@ -2933,13 +2953,16 @@ namespace Antril.Binding
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
 
             // The overloads that take that many arguments, each with the first argument it does not take (at most five).
+            string Head(MethodSymbol candidate, int c) =>
+                $"{candidate.Name}({string.Join(", ", parameterTypes[c].Select((t, i) => $"{Show(t)} {(i < candidate.ParameterNames.Length ? candidate.ParameterNames[i] : "")}".TrimEnd()))})";
+
             string Candidates()
             {
                 var lines = new List<string>();
                 for (int c = 0; c < applicable.Count && lines.Count < 5; c++)
                 {
                     var candidate = applicable[c];
-                    string head = $"`{candidate.Name}({string.Join(", ", parameterTypes[c].Select((t, i) => $"{Show(t)} {(i < candidate.ParameterNames.Length ? candidate.ParameterNames[i] : "")}".TrimEnd()))})`";
+                    string head = $"`{Head(candidate, c)}`";
                     string why = methodArguments[c] is null ? "its type arguments cannot be inferred" : "";
                     for (int a = 0; a < bound.Length && why.Length == 0; a++)
                     {
@@ -5136,11 +5159,14 @@ namespace Antril.Binding
                 return Failed("AN2132", $"`with` copies a record (a `record class` or `record value`), not a `{Show(value.Type)}`", w.Span);
             var arguments = value.Type is H.NamedType named ? named.Arguments : [];
             var changes = new List<H.MemberInit>();
-            var replaced = new HashSet<string>(StringComparer.Ordinal);
+            var replaced = new Dictionary<string, TextSpan>(StringComparer.Ordinal);
             foreach (var change in w.Changes)
             {
-                if (!replaced.Add(change.Name))
+                if (!replaced.TryAdd(change.Name, change.NameSpan))
+                {
                     Error("AN2152", $"`{change.Name}` is replaced twice: name it once", change.NameSpan);
+                    Relate("AN2152", (source, replaced[change.Name]), "the first one is here");
+                }
                 if (record.Fields.TryGetValue(change.Name, out var field) && !field.IsStatic)
                 {
                     var fieldType = field.Type.Substitute(arguments);

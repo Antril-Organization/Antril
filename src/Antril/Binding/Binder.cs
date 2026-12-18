@@ -143,6 +143,34 @@ namespace Antril.Binding
 
         internal void Error(string code, string message, SourceText source, TextSpan span) => Diagnostics.Error(code, message, source, span);
 
+        /// <summary>Where a symbol of the sources is declared, or null (a library's, one the compiler writes).</summary>
+        internal static (SourceText Source, TextSpan Span)? PlaceOf(object? symbol)
+        {
+            (SourceText Source, TextSpan Span)? place = symbol switch
+            {
+                TypeSymbol { Declaration: { } d } t => (t.Scope.Source, d.NameSpan),
+                FieldSymbol { Declaration: { } d, Scope: { } s } => (s.Source, d.NameSpan),
+                // A `derive` member's copy was written in the interface's file (a method's scope is already that one).
+                PropertySymbol { Declaration: { } d } p => (Derive.OriginOf(d)?.Unit.Source ?? p.Owner.Scope.Source, d.NameSpan),
+                MethodSymbol { Function: { } f } m => (m.Scope.Source, f.NameSpan),
+                MethodSymbol { Constructor: { } c } m => (m.Scope.Source, c.HeadSpan),
+                _ => null,
+            };
+            return place is { Source.FromLibrary: true } ? null : place;
+        }
+
+        /// <summary>The diagnostic just reported is also about <paramref name="symbol"/>: where it is declared, when it is in the sources.</summary>
+        private void Relate(object? symbol, string message)
+        {
+            if (PlaceOf(symbol) is { } place)
+                Diagnostics.Relate(place.Source, place.Span, message);
+        }
+
+        /// <summary>What a type already has with this name.</summary>
+        private static object? MemberNamed(TypeSymbol owner, string name) =>
+            owner.Fields.TryGetValue(name, out var field) ? field : owner.Properties.TryGetValue(name, out var property) ? property
+                : owner.Methods.TryGetValue(name, out var methods) ? methods.FirstOrDefault() : null;
+
         /// <summary>
         /// A member of a <c>static class</c> is static without saying it (D6): <c>static</c> written there is warned (AN1434),
         /// with the fix that takes it out. <paramref name="start"/>..<paramref name="end"/> is the declaration before its type
@@ -264,6 +292,7 @@ namespace Antril.Binding
         private void CheckImports(CompilationUnit unit)
         {
             var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+            var places = new Dictionary<string, TextSpan>(StringComparer.Ordinal);
             // The core library (the compilation that declares System.String) still has an `import` of a namespace with
             // nothing in it (Reflection.ant: System.Collections.Generic): not reported there until it is fixed.
             bool coreLibrary = Types.GetValueOrDefault("System.String") is { IsExternal: false };
@@ -278,8 +307,8 @@ namespace Antril.Binding
                         Error("AN1084", $"there is no namespace `{ns}` to import: nothing is declared in it", unit.Source, import.Name.Span);
                     continue;
                 }
-                if (import.Alias is { } alias && !seen.TryAdd(alias, ns))
-                    Error("AN1085", $"`{alias}` is imported twice (as `{seen[alias]}` and as `{ns}`)", unit.Source, import.AliasSpan);
+                if (import.Alias is { } alias)
+                    Once(alias, ns, import.AliasSpan);
                 foreach (var name in import.Picked)
                 {
                     string full = $"{ns}.{name.Name}";
@@ -287,9 +316,20 @@ namespace Antril.Binding
                         || NamespaceModules(ns).Any(m => m.Methods.ContainsKey(name.Name) || m.Fields.ContainsKey(name.Name));
                     if (!exists)
                         Error("AN1084", $"`{ns}` has no `{name.Name}` to import (a type, a function, a constant or field, or a namespace)", unit.Source, name.Span);
-                    else if (!seen.TryAdd(name.Visible, full))
-                        Error("AN1085", $"`{name.Visible}` is imported twice (as `{seen[name.Visible]}` and as `{full}`)", unit.Source, name.Alias is null ? name.Span : name.AliasSpan);
+                    else
+                        Once(name.Visible, full, name.Alias is null ? name.Span : name.AliasSpan);
                 }
+            }
+
+            void Once(string name, string what, TextSpan span)
+            {
+                if (seen.TryAdd(name, what))
+                {
+                    places[name] = span;
+                    return;
+                }
+                Error("AN1085", $"`{name}` is imported twice (as `{seen[name]}` and as `{what}`)", unit.Source, span);
+                Diagnostics.Relate(unit.Source, places[name], $"`{name}` is imported here first");
             }
         }
 
@@ -384,6 +424,7 @@ namespace Antril.Binding
                 if (same.GenericCount == arity || Types.ContainsKey(key))
                 {
                     Error("AN1002", $"`{fullName}` is declared twice", scope.Source, declaration.NameSpan);
+                    Relate(same.GenericCount == arity ? same : Types[key], $"`{fullName}` is declared here first");
                     return;
                 }
             }
@@ -459,7 +500,10 @@ namespace Antril.Binding
             {
                 symbol.Type = H.HirType.Of(kindOf);
                 if (!PrimitiveTypes.TryAdd(kindOf, symbol))
+                {
                     Error("AN1004", $"`{Shown(symbol.Type)}` already has its members in `{PrimitiveTypes[kindOf].FullName}`", scope.Source, declaration.NameSpan);
+                    Relate(PrimitiveTypes[kindOf], "its members are here");
+                }
             }
             if (declaration.Kind is Syntax.TypeKind.Enum or Syntax.TypeKind.BitflagEnum)
             {
@@ -606,7 +650,10 @@ namespace Antril.Binding
                     continue;
                 }
                 if ((found.Definition.Flags & H.TypeFlags.Final) != 0)
+                {
                     Error("AN1009", $"`{found.Name}` is final: no class can derive from it", type.Scope.Source, syntax.Span);
+                    Relate(found, $"`{found.Name}` is declared `final` here");
+                }
                 if ((type.Definition.Flags & H.TypeFlags.Record) != 0 || (found.Definition.Flags & H.TypeFlags.Record) != 0)
                 {
                     Error("AN1076", (type.Definition.Flags & H.TypeFlags.Record) != 0
@@ -1810,6 +1857,8 @@ namespace Antril.Binding
                 if (owner.Fields.ContainsKey(member.Name))
                 {
                     Error("AN1020", $"`{member.Name}` is declared twice", owner.Scope.Source, member.Span);
+                    if (members.First(m => m.Name == member.Name) is var first && first != member)
+                        Diagnostics.Relate(owner.Scope.Source, first.Span, $"`{member.Name}` is declared here first");
                     continue;
                 }
                 var constantValue = new H.EnumConstant(owner.Type, found.Value, found.Text);
@@ -1841,6 +1890,7 @@ namespace Antril.Binding
             if (owner.Fields.ContainsKey(field.Name))
             {
                 Error("AN1020", $"`{field.Name}` is declared twice", source, field.NameSpan);
+                Relate(MemberNamed(owner, field.Name), $"`{field.Name}` is declared here first");
                 return;
             }
             if (ResolveType(field.Type, scope, Diagnostics) is not { } type)
@@ -2165,11 +2215,13 @@ namespace Antril.Binding
             if (owner.Methods.TryGetValue(function.Name, out var same) && same.Any(m => m.Parameters.SequenceEqual(parameters.Types)))
             {
                 Error("AN1030", $"`{function.Name}` is declared twice with the same parameters", source, function.NameSpan);
+                Relate(same.First(m => m.Parameters.SequenceEqual(parameters.Types)), $"`{function.Name}` is declared here first");
                 return;
             }
             if (owner.Fields.ContainsKey(function.Name) || owner.Properties.ContainsKey(function.Name))
             {
                 Error("AN1031", $"`{function.Name}` is both a field or property and a method", source, function.NameSpan);
+                Relate(MemberNamed(owner, function.Name), $"`{function.Name}` is declared here first");
                 return;
             }
             var flags = H.MethodFlags.None;
@@ -2444,6 +2496,7 @@ namespace Antril.Binding
             if (owner.Fields.ContainsKey(property.Name) || owner.Properties.ContainsKey(property.Name) || owner.Methods.ContainsKey(property.Name))
             {
                 Error("AN1020", $"`{property.Name}` is declared twice", source, property.NameSpan);
+                Relate(MemberNamed(owner, property.Name), $"`{property.Name}` is declared here first");
                 return;
             }
             if (owner.IsEnum)
@@ -2817,6 +2870,7 @@ namespace Antril.Binding
                         break;
                 }
                 bool overrides = (function.Modifiers & Modifiers.Override) != 0;
+                int said = Diagnostics.Count;
                 if (overrides && replaced is null)
                     Error("AN1036", $"`{method.Name}` overrides no virtual method of a base class", method.Scope.Source, function.NameSpan);
                 else if (overrides && replaced!.Result.Substitute(arguments) != method.Result)
@@ -2825,6 +2879,8 @@ namespace Antril.Binding
                     Error("AN1038", $"`{method.Name}` replaces a virtual method of `{replaced.Owner.Name}`: say `override`", method.Scope.Source, function.NameSpan);
                 else if (overrides && (replaced!.Definition.Flags & Larva.Hir.MethodFlags.Final) != 0)
                     Error("AN1039", $"`{method.Name}` is final in `{replaced.Owner.Name}`", method.Scope.Source, function.NameSpan);
+                if (Diagnostics.Count > said && replaced is not null)
+                    Relate(replaced, $"`{method.Name}` of `{replaced.Owner.Name}` is here");
             }
             foreach (var property in type.Properties.Values)
             {
@@ -2842,6 +2898,7 @@ namespace Antril.Binding
                 }
                 var source = type.Scope.Source;
                 bool overrides = (declaration.Modifiers & Modifiers.Override) != 0;
+                int said = Diagnostics.Count;
                 if (overrides && replaced is null)
                     Error("AN1036", $"`{property.Name}` overrides no virtual property of a base class", source, declaration.NameSpan);
                 else if (!overrides && replaced is not null)
@@ -2852,6 +2909,8 @@ namespace Antril.Binding
                     Error("AN1046", $"`{property.Name}` has the accessors of the property it overrides (`get`{(replaced!.Setter is null ? "" : " and `set`")})", source, declaration.NameSpan);
                 else if (overrides && (replaced!.Getter!.Definition.Flags & Larva.Hir.MethodFlags.Final) != 0)
                     Error("AN1039", $"`{property.Name}` is final in `{replaced.Owner.Name}`", source, declaration.NameSpan);
+                if (Diagnostics.Count > said && replaced is not null)
+                    Relate(replaced, $"`{property.Name}` of `{replaced.Owner.Name}` is here");
             }
         }
 
@@ -2876,6 +2935,7 @@ namespace Antril.Binding
                     if (matching.Method is null)
                     {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}` but has no {(method.IsStatic ? "static " : "")}`{method.Name}({string.Join(", ", parameters.Select(p => Shown(p)))})`", type.Scope.Source, declaration.NameSpan);
+                        Relate(method, $"`{symbol.Name}` asks for it here");
                         continue;
                     }
                     // The result is the interface's, or (for an interface's result) a type that implements it: `Iterator() :
@@ -2883,8 +2943,11 @@ namespace Antril.Binding
                     // a type parameter's value converts to no interface, here or anywhere.
                     var wanted = Self(method.Result.Substitute(arguments));
                     if (matching.Result != wanted && !(wanted is H.NamedType iface2 && SymbolOf(iface2) is { IsInterface: true } && Implements(matching.Result, iface2, _ => [])))
+                    {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}`: its `{method.Name}` gives `{Shown(matching.Result)}`, where the interface's gives `{Shown(wanted)}` (or a type that implements it)",
                             type.Scope.Source, matching.Method.Owner == type && matching.Method.NameSpan.Length > 0 ? matching.Method.NameSpan : declaration.NameSpan);
+                        Relate(method, $"`{symbol.Name}` declares it here");
+                    }
                 }
                 foreach (var (symbol, property, arguments) in InterfaceProperties(iface))
                 {
@@ -2895,9 +2958,15 @@ namespace Antril.Binding
                     var own = type.Chain().Select(c => c.Type.Properties.TryGetValue(property.Name, out var p)
                         && p.IsStatic == property.IsStatic && Self(p.Type.Substitute(c.Arguments)) == propertyType ? p : null).FirstOrDefault(p => p is not null);
                     if (own is null)
+                    {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}` but has no {(property.IsStatic ? "static " : "")}property `{property.Name}` of type `{Shown(propertyType)}`", type.Scope.Source, declaration.NameSpan);
+                        Relate(property, $"`{symbol.Name}` asks for it here");
+                    }
                     else if (needsSetter && own.Setter is null)
+                    {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}`: its property `{property.Name}` needs a `set`", type.Scope.Source, own.Declaration?.NameSpan ?? declaration.NameSpan);
+                        Relate(property, $"`{symbol.Name}` asks for it here");
+                    }
                 }
                 foreach (var op in InterfaceOperators(iface, []))
                 {
@@ -2957,7 +3026,11 @@ namespace Antril.Binding
                 }
             }
             if (open.Count > 0 && type.Declaration is { } declaration)
+            {
                 Error("AN1034", $"`{type.Name}` leaves abstract methods without a body ({string.Join(", ", open.Select(m => m.Name))}): declare it a `base class` or override them", type.Scope.Source, declaration.NameSpan);
+                foreach (var method in open)
+                    Relate(method, $"`{method.Name}` is abstract here");
+            }
         }
 
         /// <summary><c>Main</c> at the top level (of any namespace): the program's entry.</summary>

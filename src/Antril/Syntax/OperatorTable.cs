@@ -17,6 +17,8 @@ namespace Antril.Syntax
     public sealed class OperatorTable
     {
         private readonly Dictionary<string, (int Level, H.Associativity Associativity)> binary = [];
+        /// <summary>Where each binary symbol of the sources was declared first.</summary>
+        private readonly Dictionary<string, (SourceText Source, TextSpan Span)> places = [];
         private readonly HashSet<string> prefix = [], postfix = [];
 
         /// <summary>The built-in table: no declared symbols.</summary>
@@ -102,10 +104,16 @@ namespace Antril.Syntax
                     if (binary.TryGetValue(symbol, out var existing))
                     {
                         if ((existing.Level != level || existing.Associativity != associativity) && source is not null)
+                        {
                             diagnostics?.Error("AN1065", $"`{symbol}` already has precedence {existing.Level} ({existing.Associativity.ToString().ToLowerInvariant()}): a symbol's precedence is the same in every declaration", source, span);
+                            if (places.TryGetValue(symbol, out var first))
+                                diagnostics?.Relate(first.Source, first.Span, $"`{symbol}` has its precedence here");
+                        }
                         return;
                     }
                     binary[symbol] = (level, associativity);
+                    if (source is not null)
+                        places[symbol] = (source, span);
                     break;
                 case OperatorForm.Prefix:
                     prefix.Add(symbol);

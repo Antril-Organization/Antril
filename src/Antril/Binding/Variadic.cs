@@ -71,7 +71,7 @@ namespace Antril.Binding
                 {
                     if (!data.Name.StartsWith(DataPrefix, StringComparison.Ordinal))
                         continue;
-                    var source = new SourceText(System.Text.Encoding.UTF8.GetString(data.Data), $"{assembly.Name}:{data.Name[DataPrefix.Length..]}");
+                    var source = new SourceText(System.Text.Encoding.UTF8.GetString(data.Data), $"{assembly.Name}:{data.Name[DataPrefix.Length..]}") { FromLibrary = true };
                     var unit = Parser.Parse(source, diagnostics, table);
                     Collect(unit.Members, unit, "", templates, diagnostics);
                 }

@@ -90,7 +90,7 @@ namespace Antril.Binding
                 {
                     if (!data.Name.StartsWith(DataPrefix, StringComparison.Ordinal))
                         continue;
-                    var text = new SourceText(System.Text.Encoding.UTF8.GetString(data.Data), $"{assembly.Name}:{data.Name[DataPrefix.Length..]}");
+                    var text = new SourceText(System.Text.Encoding.UTF8.GetString(data.Data), $"{assembly.Name}:{data.Name[DataPrefix.Length..]}") { FromLibrary = true };
                     var unit = Parser.Parse(text, diagnostics, table);
                     Collect(unit.Members, unit, "", sources);
                 }
