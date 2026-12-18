@@ -45,17 +45,16 @@ internal static class LarvaCommand
     /// <summary>Runs larva in the current folder with the process's environment.</summary>
     public static (int Code, string Output) Run(params string[] arguments) => Run(null, null, arguments);
 
-    /// <summary>Runs a program built by a test: what it printed (waiting for it to end, killing it when it does not).</summary>
+    /// <summary>Runs a program built by a test: what it printed, read as UTF-8 whatever the console's code page (waiting for it to end, killing it when it does not).</summary>
     public static string Execute(string exe) => Execute(exe, null);
 
-    /// <summary>The same, with <paramref name="environment"/> on top of the process's, in the program's folder, its text read as UTF-8.</summary>
+    /// <summary>The same, with <paramref name="environment"/> on top of the process's, in the program's folder.</summary>
     public static string Execute(string exe, IReadOnlyDictionary<string, string>? environment)
     {
-        var start = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var start = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         if (environment is not null)
         {
             start.WorkingDirectory = Path.GetDirectoryName(exe)!;
-            start.StandardOutputEncoding = System.Text.Encoding.UTF8;
             foreach (var (name, value) in environment)
                 start.Environment[name] = value;
         }
