@@ -3269,6 +3269,9 @@ namespace Antril.Binding
         /// <summary>`any` (the root class).</summary>
         private bool IsAny(H.HirType type) => binder.ObjectSymbol is { } root && type == root.Type;
 
+        /// <summary>A pointer or a <c>func*</c>: an address, which unsafe code may cast to another.</summary>
+        private static bool IsAddress(H.HirType type) => type is H.PointerType or H.NativeFuncType;
+
         /// <summary>
         /// Neither an object nor a value with a box of its own (an array, a function value, a pointer): an `any` holds one in
         /// a <c>System.Boxed&lt;T&gt;</c>.
@@ -4819,7 +4822,9 @@ namespace Antril.Binding
                     return new H.ConvertExpr(value, H.ConversionKind.Unwrap, target);
                 if (UserConversion(value, from, target) is { } declared)
                     return declared;
-                if (from is H.PointerType && (target is H.PointerType || IsInteger(target)) || IsInteger(from) && target is H.PointerType)
+                // Between addresses: pointers, the integers they are, and `func*` (a function's address is what a library
+                // loaded at run time gives).
+                if (IsAddress(from) && (IsAddress(target) || IsInteger(target)) || IsInteger(from) && IsAddress(target))
                 {
                     if (unsafeDepth == 0)
                         return Failed("AN2083", "pointer casts go in unsafe code", span);
