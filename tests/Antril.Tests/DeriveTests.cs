@@ -184,6 +184,28 @@ public sealed class DeriveTests : CheckedTest
             Equals(result, 111111L) || Equals(result, 111111), $"{result}");
     }
 
+    /// <summary>A variable the library's loop declares, of a type the field's type cannot be given to: told at the field too.</summary>
+    [Fact]
+    public void A_type_written_in_a_library_s_loop_is_wrong_at_the_field()
+    {
+        const string library = """
+            into namespace Cells
+            {
+                public value Cell<T : unmanaged> { public: T Item; }
+                public interface ICells<TSelf>
+                {
+                    derive Fill() { static loop (field F f in TSelf) { Cell<F> cell; cell.Item = this.f; } }
+                }
+            }
+            """;
+        var cells = AntrilCompiler.Compile([new SourceText(library, "cells.ant")], [CoreLibrary.Read()], "Cells");
+        Assert.True(cells.Success, string.Join("\n", cells.Diagnostics));
+        var program = AntrilCompiler.Compile([new SourceText("import Cells;\nclass Plain { }\nclass Holds : ICells<Holds> { public: i32 N; Plain P = new Plain(); }\nMain() { }\n", "holds.ant")],
+            [CoreLibrary.Read(), LvaFormat.Read(LvaFormat.Write(cells.Assembly!))], "Holds");
+        var wrong = program.Diagnostics.Where(d => d.Code == "AN2102").ToList();
+        Assert.True(wrong.Count == 1 && wrong[0].Source.Path.EndsWith("holds.ant") && wrong[0].Message.StartsWith("the field `P`: "), string.Join("\n", program.Diagnostics));
+    }
+
     /// <summary>`T?` of a `class` T: an optional handle, the same value as the nullable of the class T stands for.</summary>
     [Fact]
     public void A_class_type_parameter_s_nullable_is_the_class_s_nullable()

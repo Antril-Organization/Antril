@@ -3866,11 +3866,13 @@ namespace Antril.Binding
         /// checked against the constraint words and lists of its parameters (<c>Box&lt;str&gt;</c> with <c>Box&lt;T : unmanaged&gt;</c>
         /// is AN2102). Interfaces, operators and conversions are checked where objects are made and methods called.
         /// </summary>
-        internal void CheckDeclared(H.HirType? type, Func<H.GenericParamType, H.GenericParam?> own, SourceText source, TextSpan span, bool values = true)
+        /// <param name="into">Where the errors go: a body's own, when one is being bound.</param>
+        internal void CheckDeclared(H.HirType? type, Func<H.GenericParamType, H.GenericParam?> own, SourceText source, TextSpan span, bool values = true, DiagnosticBag? into = null)
         {
+            into ??= Diagnostics;
             // A type that holds values (a variable's, a field's, an element's…): never a static class, which has none.
             if (values && type is H.NamedType top && SymbolOf(top) is { IsStatic: true, IsExtension: false } holder && !holder.Name.StartsWith('$'))
-                Diagnostics.Error("AN1105", $"`{holder.Name}` is a static class: it has no values; use its members (`{holder.Name}.…`)", source, span);
+                into.Error("AN1105", $"`{holder.Name}` is a static class: it has no values; use its members (`{holder.Name}.…`)", source, span);
             switch (type)
             {
                 case H.NamedType { Arguments.Length: > 0 } named when SymbolOf(named) is { } symbol:
@@ -3884,12 +3886,12 @@ namespace Antril.Binding
                         foreach (var kind in KindWords.Keys)
                         {
                             if ((generics[g].Kinds & kind) != 0 && !Meets(argument, kind, own, []))
-                                Diagnostics.Error("AN2102", $"`{Shown(argument, own)}` is not `{KindWords[kind]}` (the constraint of `{generics[g].Name}`)", source, span);
+                                into.Error("AN2102", $"`{Shown(argument, own)}` is not `{KindWords[kind]}` (the constraint of `{generics[g].Name}`)", source, span);
                         }
                         if (generics[g].OneOf is { Length: > 0 } allowed && !allowed.Contains(argument)
                             && !(argument is H.GenericParamType p && own(p) is { } ownParam && NumberKinds(ownParam.Kinds) is { } kinds && kinds.All(k => allowed.Contains(H.HirType.Of(k)))
                                 || argument is H.GenericParamType q && own(q) is { OneOf.Length: > 0 } list && list.OneOf.All(allowed.Contains)))
-                            Diagnostics.Error("AN2101", $"`{Shown(argument, own)}` is not one of {string.Join(", ", allowed.Select(t => Shown(t)))} (the constraint of `{generics[g].Name}`)", source, span);
+                            into.Error("AN2101", $"`{Shown(argument, own)}` is not one of {string.Join(", ", allowed.Select(t => Shown(t)))} (the constraint of `{generics[g].Name}`)", source, span);
                         // `T : op +(T, T) : T`: the operator, the language's or one the type argument's type declares (not for
                         // an interface's own parameter, `Cash : ISignedNumber<Cash>`: the interface may give it).
                         foreach (var op in symbol.IsInterface ? [] : generics[g].Operators)
@@ -3899,33 +3901,33 @@ namespace Antril.Binding
                             if (ProvidesOperator(new H.OperatorRequirement(op.Symbol, operands, result)) == false)
                             {
                                 string written = op.Symbol.EndsWith(PostfixSuffix, StringComparison.Ordinal) ? op.Symbol[..^PostfixSuffix.Length] : op.Symbol;
-                                Diagnostics.Error("AN2154", $"`{Shown(argument, own)}` has no `op {written}({string.Join(", ", operands.Select(o => Shown(o, own)))}) : {Shown(result, own)}` (the constraint of `{generics[g].Name}`)", source, span);
+                                into.Error("AN2154", $"`{Shown(argument, own)}` has no `op {written}({string.Join(", ", operands.Select(o => Shown(o, own)))}) : {Shown(result, own)}` (the constraint of `{generics[g].Name}`)", source, span);
                             }
                         }
                     }
                     foreach (var argument in named.Arguments)
-                        CheckDeclared(argument, own, source, span);
+                        CheckDeclared(argument, own, source, span, into: into);
                     break;
                 }
                 case H.ArrayType array:
-                    CheckDeclared(array.Element, own, source, span);
+                    CheckDeclared(array.Element, own, source, span, into: into);
                     break;
                 case H.InlineArrayType inline:
-                    CheckDeclared(inline.Element, own, source, span);
+                    CheckDeclared(inline.Element, own, source, span, into: into);
                     break;
                 case H.NullableType nullable:
-                    CheckDeclared(nullable.Inner, own, source, span);
+                    CheckDeclared(nullable.Inner, own, source, span, into: into);
                     break;
                 case H.PointerType pointer:
-                    CheckDeclared(pointer.Target, own, source, span);
+                    CheckDeclared(pointer.Target, own, source, span, into: into);
                     break;
                 case H.ReferenceType reference:
-                    CheckDeclared(reference.Target, own, source, span);
+                    CheckDeclared(reference.Target, own, source, span, into: into);
                     break;
                 case H.FuncType func:
                     foreach (var p in func.Parameters)
-                        CheckDeclared(p, own, source, span);
-                    CheckDeclared(func.Result, own, source, span);
+                        CheckDeclared(p, own, source, span, into: into);
+                    CheckDeclared(func.Result, own, source, span, into: into);
                     break;
             }
         }
