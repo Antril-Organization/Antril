@@ -841,6 +841,33 @@ public sealed class WebPlatformTests : CheckedTest
         }
     }
 
+    private const string PendingTimer = """
+        import System;
+        import System.Threading;
+        import System.Threading.Tasks;
+        Main()
+        {
+            Task pending = Task.Delay(TimeSpan.FromSeconds((i64)60));
+            loop (i32 n = 0..2000)
+            {
+                i32 spins = n % 400;
+                Task.Run(() => { Thread.SpinWait(spins); }).Wait();
+            }
+            Console.WriteLine("waited " + pending.IsCompleted);
+        }
+        """;
+
+    /// <summary>A task that completes on another thread just before the scheduler goes to sleep until a timer: its wait ends, not the timer's.</summary>
+    [Fact]
+    public void A_pending_timer_does_not_hold_the_wait_for_another_task()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("PendingTimer", PendingTimer, backend) is { } exe)
+                Same($"{backend}: 2000 tasks waited for while a delay is pending", LarvaCommand.Execute(exe), "waited false");
+        }
+    }
+
     [Fact]
     public void Hashes_compression_JSON_addresses_and_files()
     {
