@@ -133,8 +133,10 @@ public sealed class JsonTests : CheckedTest
         	try { Json.Deserialize<User>(text); Console.WriteLine("read"); }
         	catch (FormatException e) { Console.WriteLine(e.Message); }
         }
+        class Small : IJson<Small> { public: i8 A; i16 B; f16 C; u16 D; u32 E; f32 F; }
         Main()
         {
+        	Console.WriteLine(Json.Serialize(Json.Deserialize<Small>("{\"A\":-128,\"B\":-32768,\"C\":0.5,\"D\":65535,\"E\":4294967295,\"F\":2.5}")));
         	str text = "{\"id\":18446744073709551615,\"Name\":\"Ana\",\"Active\":true,\"Score\":1.5,\"Level\":9,\"Note\":null,\"Tags\":[\"a\",\"b\"],\"Homes\":[{\"Street\":\"S\",\"zip\":null}],\"Work\":{\"Street\":\"W\",\"zip\":9},\"At\":{\"X\":1,\"Y\":2},\"Codes\":[1,2],\"Rates\":{\"x\":0.5}}";
         	User user = Json.Deserialize<User>(text);
         	Console.WriteLine((Json.Serialize(user) == text) + " " + user.Secret + " " + user.At.Y);
@@ -153,6 +155,7 @@ public sealed class JsonTests : CheckedTest
         	catch (InvalidOperationException e) { Console.WriteLine(e.Message); }
         }
         """, """
+        {"A":-128,"B":-32768,"C":0.5,"D":65535,"E":4294967295,"F":2.5}
         true 7 2
         Eva 3 0 true
         20 ["day 1","day 20"] [1,2]
