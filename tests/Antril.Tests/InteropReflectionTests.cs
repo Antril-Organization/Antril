@@ -22,6 +22,72 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
         RunPrinting(CoreLibrary.Sources, "interop", InteropSource, InteropExpected);
     }
 
+    /// <summary>A library loaded while the program runs (NativeLibrary): its functions called, what it lacks, what cannot be loaded.</summary>
+    [Fact]
+    public void A_native_library_is_loaded_while_the_program_runs_on_the_VM_x64_and_LLVM()
+    {
+        string library = OperatingSystem.IsWindows() ? "ucrtbase.dll" : OperatingSystem.IsMacOS() ? "libSystem.B.dylib" : "libm.so.6";
+        RunPrinting(CoreLibrary.Sources, "native library", NativeLibrarySource.Replace("$LIBRARY", library), NativeLibraryExpected.Replace("$LIBRARY", library));
+    }
+
+    private const string NativeLibrarySource = """"
+        import System;
+        import System.Runtime.InteropServices;
+
+        Why(str path) : str
+        {
+        	try
+        	{
+        		NativeLibrary.Load(path);
+        		return "loaded";
+        	}
+        	catch (NativeLibraryException e)
+        	{
+        		return e.Message;
+        	}
+        }
+
+        Twice(i32 x) : i32 => x * 2;
+
+        Main()
+        {
+        	NativeLibrary math = NativeLibrary.Load("$LIBRARY");
+        	Console.WriteLine(math.Name);
+        	unsafe
+        	{
+        		func*<f64> : f64 root = (func*<f64> : f64)math.Get("sqrt");
+        		Console.WriteLine(root(2.25));
+        		Console.WriteLine(math.TryGet("no_such_function") == null);
+        		func*<i32> : i32 twice = &Twice;
+        		void* pointer = (void*)twice;
+        		u64 number = (u64)twice;
+        		Console.WriteLine(((func*<i32> : i32)pointer)(4) + " " + ((func*<i32> : i32)number)(5) + " " + ((u64)pointer == number));
+        	}
+        	try { math.Get("no_such_function"); } catch (NativeLibraryException e) { Console.WriteLine(e.Message); }
+        	math.Dispose();
+        	math.Dispose();
+        	try { math.TryGet("sqrt"); } catch (InvalidOperationException e) { Console.WriteLine(e.Message); }
+        	Console.WriteLine(Why("./no/such/library"));
+        	Console.WriteLine(Why("no-such-library").StartsWith("cannot load the native library `no-such-library`: "));
+        	Console.WriteLine(NativeLibrary.TryLoad("no-such-library") == null);
+        	try { NativeLibrary.Load(""); } catch (ArgumentException e) { Console.WriteLine(e.Message); }
+        }
+        """";
+
+    private const string NativeLibraryExpected = """
+        $LIBRARY
+        1.5
+        true
+        8 10 true
+        `no_such_function` not found in `$LIBRARY`
+        the native library `$LIBRARY` was disposed
+        cannot load the native library `./no/such/library`: there is no such file
+        true
+        true
+        a native library has a name
+
+        """;
+
     /// <summary>
     /// `T?` of an unconstrained type parameter inside another type, given a class for T: generic code and the code
     /// outside it keep the nulls of such a value differently, and an array or a function cannot be made from the other
@@ -497,6 +563,9 @@ public sealed unsafe class InteropReflectionTests : CheckedTest
             ("class A : Attribute { } [A(Missing = 1)] F() { }", "AN1061", "a named attribute argument that is not a member"),
             ("H(i32 x) : i32 => x; F() { func*<i64> : i32 f = &H; }", "AN2118", "&F with the wrong signature"),
             ("F(func*<i32> : i32 f) : i32 => f(1);", "AN2120", "calling a func* outside unsafe code"),
+            ("F(void* p) { func*<i32> : i32 f = (func*<i32> : i32)p; }", "AN2083", "an address as a func* outside unsafe code"),
+            ("F(void* p) { unsafe { func*<i32> : i32 f = p; } }", "AN2084", "an address as a func* without saying it"),
+            ("F(void* p) { unsafe { func*<i32> : i32 f = (func*<i32> : i32)p; void* q = (void*)f; u64 n = (u64)f; } }", "", "a func* from an address and back"),
             ("F() { unsafe { i32* p = null; i64* q = null; i64 d = p - q; } }", "AN2122", "subtracting pointers to different types"),
             ("F() { i32* p = null; p = p + 1; }", "AN2121", "pointer arithmetic outside unsafe code"),
             ("[Import(\"x.dll\", \"Y\")] F(i32 a, str b, String<u16> c, void* d, func*<i32> : i32 e) : f64;", "", "an import with numbers, strings, pointers and func*"),
