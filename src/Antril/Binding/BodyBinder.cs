@@ -2915,6 +2915,12 @@ namespace Antril.Binding
                     }
                 }
             }
+            // Among generic ones as good, the one whose parameters say more: `F<T>(List<T> x)` over `F<T>(T x)`.
+            if (tie && tied.FindIndex(c => tied.All(o => o == c || MoreSpecific(applicable[c], applicable[o]))) is var narrowest and >= 0)
+            {
+                best = tied[narrowest];
+                tie = false;
+            }
             // An argument that is already an error says why: no second error about the call.
             if ((best < 0 || bestCost == int.MaxValue || tie) && bound.Any(b => b is not null && IsError(b.Type)))
                 return null;
@@ -5444,6 +5450,30 @@ namespace Antril.Binding
                 && x.Parameters.Zip(y.Parameters).All(p => MayBeSame(p.First, p.Second)),
             _ => a == b || a is H.PackExpansionType || b is H.PackExpansionType,
         };
+
+        /// <summary>Whether every call <paramref name="a"/> takes fits <paramref name="b"/> too, and not the other way round.</summary>
+        private static bool MoreSpecific(MethodSymbol a, MethodSymbol b) =>
+            a.GenericCount > 0 && b.GenericCount > 0 && a.Parameters.Length == b.Parameters.Length && Covers(b, a) && !Covers(a, b);
+
+        /// <summary>Whether the type parameters of <paramref name="general"/> can stand for something that gives the parameters of <paramref name="other"/>.</summary>
+        private static bool Covers(MethodSymbol general, MethodSymbol other)
+        {
+            var stands = new Dictionary<int, H.HirType>();
+            return general.Parameters.Zip(other.Parameters).All(p => Covers(p.First, p.Second));
+
+            bool Covers(H.HirType x, H.HirType y) => (x, y) switch
+            {
+                (H.GenericParamType { Owner: H.GenericOwner.Method } g, _) => stands.TryGetValue(g.Index, out var known) ? known == y : stands.TryAdd(g.Index, y),
+                (H.NamedType m, H.NamedType n) => m.Type == n.Type && m.Arguments.Length == n.Arguments.Length && m.Arguments.Zip(n.Arguments).All(p => Covers(p.First, p.Second)),
+                (H.ArrayType m, H.ArrayType n) => m.Rank == n.Rank && Covers(m.Element, n.Element),
+                (H.NullableType m, H.NullableType n) => Covers(m.Inner, n.Inner),
+                (H.PointerType m, H.PointerType n) => m.Mutable == n.Mutable && Covers(m.Target, n.Target),
+                (H.ReferenceType m, H.ReferenceType n) => m.Mutable == n.Mutable && Covers(m.Target, n.Target),
+                (H.FuncType m, H.FuncType n) => m.Parameters.Length == n.Parameters.Length && Covers(m.Result, n.Result)
+                    && m.Parameters.Zip(n.Parameters).All(p => Covers(p.First, p.Second)),
+                _ => x == y,
+            };
+        }
 
         private H.Pattern TypeTest(H.HirType target, H.HirType type, TextSpan span)
         {

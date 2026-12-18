@@ -186,7 +186,8 @@ namespace Antril.Binding
                 var namedSyntax = syntax.Arguments.OfType<AssignExpr>().Where(a => a is { Operator: null, Target: NameExpr }).ToArray();
                 H.HirConstant[]? arguments = null;
                 MethodSymbol? constructor = null;
-                foreach (var candidate in symbol.Constructors.Where(c => c.Parameters.Length == positional.Length))
+                // One that takes anything (`any`) only when none takes just these.
+                foreach (var candidate in symbol.Constructors.Where(c => c.Parameters.Length == positional.Length).OrderBy(c => c.Parameters.Count(IsAnything)))
                 {
                     var values = new H.HirConstant[positional.Length];
                     bool fits = true;
@@ -245,6 +246,8 @@ namespace Antril.Binding
             return TypeNamed(Named(suffixed), scope) is { IsClass: true } longer ? longer : null;
         }
 
+        private bool IsAnything(H.HirType type) => ObjectSymbol is { } root && (type is H.NullableType { Inner: var held } ? held : type) == root.Type;
+
         /// <summary>An attribute argument: a constant of <paramref name="type"/> (also strings and <c>typeof</c>).</summary>
         private H.HirConstant? AttributeConstant(Expr expression, H.HirType type, DeclarationScope scope)
         {
@@ -264,6 +267,10 @@ namespace Antril.Binding
                     return new H.NullConstant();
             }
             var nonNull = type is H.NullableType { Inner: var held } ? held : type;
+            // `any`: the constant in its own type (an `i32`, a `str`, an enum…), boxed where the attribute is made.
+            if (IsAnything(type))
+                return expression is TypeOfExpr && Types.GetValueOrDefault("System.Type") is { } described ? AttributeConstant(expression, described.Type, scope)
+                    : ConstantOf(expression, scope, new DiagnosticBag(), null)?.Value;
             return Constant(expression, nonNull, scope, new DiagnosticBag(), SymbolOf(nonNull) is { IsEnum: true } e ? e : null);
         }
     }
