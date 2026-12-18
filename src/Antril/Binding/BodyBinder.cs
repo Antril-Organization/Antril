@@ -2453,7 +2453,8 @@ namespace Antril.Binding
                 foreach (var constraint in ConstraintsOf(param).OfType<H.NamedType>())
                     Visit(constraint);
                 if (found.Count == 0)
-                    return Failed("AN2092", $"`{Show(receiver.Type)}` has no method `{name}` (constrain it by an interface that has one)", nameSpan);
+                    return ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments)
+                        ?? Failed("AN2092", $"`{Show(receiver.Type)}` has no method `{name}` (constrain it by an interface that has one)", nameSpan);
                 if (ResolveCall(found, arguments, span, $"`{name}`", m => interfaceArguments[m], typeArguments) is not { } required)
                     return new H.DefaultExpr(ErrorType);
                 return new H.CallExpr(receiver, required.Method.Token, required.TypeArguments, required.Arguments, required.Result);
@@ -2490,7 +2491,8 @@ namespace Antril.Binding
                     }
                 }
                 if (found.Count == 0)
-                    return Failed("AN2053", $"`{Show(receiver.Type)}` has no method `{name}`", nameSpan);
+                    return ExtensionCall(receiver, receiver.Type, name, arguments, span, typeArguments)
+                        ?? Failed("AN2053", $"`{Show(receiver.Type)}` has no method `{name}`", nameSpan);
                 if (ResolveCall(found, arguments, span, $"`{name}`", m => interfaceArguments[m], typeArguments) is not { } chosenMethod)
                     return new H.DefaultExpr(ErrorType);
                 return new H.CallExpr(receiver, chosenMethod.Method.Token, chosenMethod.TypeArguments, chosenMethod.Arguments, chosenMethod.Result);
@@ -2822,6 +2824,18 @@ namespace Antril.Binding
                 methodArguments[c] = [.. inferred.Select(i => i!)];
                 parameterTypes[c] = [.. parameterTypes[c].Select(p => p.Substitute([], methodArguments[c]))];
             }
+            // A lambda whose result was found from its body (`SelectMany(l => l)` gives a List) where the parameter, now
+            // known, wants another type it converts to (an IIterable): typed again against it, its result converted.
+            if (applicable.Count == 1 && methodArguments[0] is not null)
+            {
+                foreach (int a in deferred)
+                {
+                    if (arguments[a] is LambdaExpr lambda && bound[a] is H.LambdaExpr { Type: H.FuncType made } && parameterTypes[0][a] is H.FuncType wanted
+                        && made.Result != wanted.Result && wanted.Result != H.HirType.Void && made.Parameters.SequenceEqual(wanted.Parameters)
+                        && !HasMethodParameter(wanted) && Cost(new H.DefaultExpr(made.Result), wanted.Result) is not null)
+                        bound[a] = Lambda(lambda, wanted, null);
+                }
+            }
             // The empty literal takes its type from each candidate after argument and result inference.
             // Keep the trial expressions separate so one candidate cannot supply an array type to its competitors.
             H.Expr?[][]? emptyTrials = null;
@@ -2977,6 +2991,13 @@ namespace Antril.Binding
                 case H.NamedType p when argument is H.NamedType an && p.Type == an.Type && p.Arguments.Length == an.Arguments.Length:
                     for (int i = 0; i < p.Arguments.Length; i++)
                         Infer(p.Arguments[i], an.Arguments[i], inferred, owner);
+                    return;
+                case H.NamedType p when binder.SymbolOf(p) is { IsInterface: true }
+                    && binder.InterfacesOf(argument).Where(i => i.Type == p.Type && i.Arguments.Length == p.Arguments.Length).Take(2).ToArray() is [var implemented]:
+                    // A type against `IIterable<T>`: T from the interface as the type implements it (`List<i32>` gives i32). One that
+                    // implements it twice (`I<i32>, I<bool>`) says nothing: the other arguments, or the call, say which.
+                    for (int i = 0; i < p.Arguments.Length; i++)
+                        Infer(p.Arguments[i], implemented.Arguments[i], inferred, owner);
                     return;
                 case H.NamedType p when argument is H.NamedType && binder.SymbolOf(p) is { IsClass: true } baseSymbol && Ancestor(argument, baseSymbol) is var (asBase, depth) && depth > 0:
                     // A derived class against `Base<T>`: T from the base as the class sees it (`class Derived : Base<i32>`).

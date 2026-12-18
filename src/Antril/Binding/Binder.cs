@@ -143,6 +143,27 @@ namespace Antril.Binding
 
         internal void Error(string code, string message, SourceText source, TextSpan span) => Diagnostics.Error(code, message, source, span);
 
+        /// <summary>
+        /// A member of a <c>static class</c> is static without saying it (D6): <c>static</c> written there is warned (AN1434),
+        /// with the fix that takes it out. <paramref name="start"/>..<paramref name="end"/> is the declaration before its type
+        /// (or a method's name), where the modifiers are.
+        /// </summary>
+        private void StaticNotWritten(TypeSymbol owner, Modifiers modifiers, string name, int start, int end, SourceText source)
+        {
+            if (!owner.IsStatic || owner.IsModule || owner.IsExtension || (modifiers & Modifiers.Static) == 0 || end <= start || end > source.Text.Length)
+                return;
+            // The modifier itself: not the word in a comment or in an attribute's text.
+            var word = Lexer.Tokenize(new SourceText(source.Text[start..end]), new DiagnosticBag()).FirstOrDefault(t => t.Kind == TokenKind.Static);
+            if (word.Kind != TokenKind.Static)
+                return;
+            var span = new TextSpan(start + word.Span.Start, word.Span.Length);
+            int after = span.End;
+            while (after < end && source.Text[after] is (' ' or '\t'))
+                after++;
+            Diagnostics.Warning("AN1434", $"`{name}` is a member of the static class `{owner.Name}`, static already: `static` is not written there", source, span);
+            Diagnostics.Fix("Take out `static`", new TextSpan(span.Start, after - span.Start), "");
+        }
+
         public H.HirAssembly Bind(Dictionary<string, long> timings)
         {
             var watch = Stopwatch.StartNew();
@@ -973,6 +994,38 @@ namespace Antril.Binding
             return false;
         }
 
+        /// <summary>
+        /// The interfaces <paramref name="type"/> implements, with its arguments: its own, its base classes', and those
+        /// they extend (<c>List&lt;i32&gt;</c> gives <c>IIterable&lt;i32&gt;</c>). An interface gives itself first.
+        /// </summary>
+        internal IEnumerable<H.NamedType> InterfacesOf(H.HirType type)
+        {
+            if (MemberSymbolOf(type) is not { } symbol)
+                yield break;
+            var seen = new HashSet<H.NamedType>();
+            IEnumerable<H.NamedType> Up(H.NamedType iface)
+            {
+                if (!seen.Add(iface))
+                    yield break;
+                yield return iface;
+                if (SymbolOf(iface) is { } of)
+                    foreach (var extended in of.Interfaces)
+                        foreach (var found in Up((H.NamedType)extended.Substitute(iface.Arguments)))
+                            yield return found;
+            }
+            if (symbol.IsInterface && type is H.NamedType self)
+            {
+                foreach (var found in Up(self))
+                    yield return found;
+                yield break;
+            }
+            var arguments = type is H.NamedType n ? n.Arguments : [];
+            foreach (var (t, a) in symbol.Chain())
+                foreach (var implemented in t.Interfaces)
+                    foreach (var found in Up((H.NamedType)implemented.Substitute([.. a.Select(x => x.Substitute(arguments))])))
+                        yield return found;
+        }
+
         /// <summary>Whether interface <paramref name="type"/> is <paramref name="iface"/> or extends it.</summary>
         private bool Extends(H.NamedType type, H.NamedType iface)
         {
@@ -1385,7 +1438,19 @@ namespace Antril.Binding
                     if (named.Name.Parts is ["str"] && named.Arguments.Length == 0)
                         return StringType;
                     if (type.IsPrimitive && named.Arguments.Length == 0)
+                    {
+                        // D9: `Int32` holds i32's static members (`Int32.Parse`, `Int32.MaxValue`); the type is written `i32`.
+                        string keyword = Shown(type.Type);
+                        // A `derive` member's copy has the types its user wrote, whose places are in the user's file, not in this
+                        // one: they are warned where they are written.
+                        string name = named.Name.ToString();
+                        if (record && named.Name.Span.Length > 0 && keyword != name && named.Name.Span.End <= scope.Source.Text.Length && scope.Source[named.Name.Span] == name)
+                        {
+                            bag.Warning("AN1435", $"`{named.Name}` holds the static members of `{keyword}`: the type is written `{keyword}`", scope.Source, named.Span);
+                            bag.Fix($"Write `{keyword}`", named.Span, keyword);
+                        }
                         return type.Type;
+                    }
                     var arguments = new H.HirType[named.Arguments.Length];
                     for (int a = 0; a < arguments.Length; a++)
                     {
@@ -1791,6 +1856,7 @@ namespace Antril.Binding
                 DeclareConstant(owner, field, type, scope);
                 return;
             }
+            StaticNotWritten(owner, field.Modifiers, field.Name, field.Span.Start, field.Type.Span.Start, source);
             bool isFixed = (field.Modifiers & Modifiers.Fixed) != 0;
             bool isStaticField = owner.IsModule || (field.Modifiers & Modifiers.Static) != 0 || owner.IsStatic;
             if (owner.InPlace is { } before && !isStaticField)
@@ -2019,6 +2085,7 @@ namespace Antril.Binding
                     parameters = ([receiverType, .. parameters.Types], [receiverName, .. parameters.Names], parameters.Variadic);
                 }
             }
+            StaticNotWritten(owner, function.Modifiers, function.Name, function.Span.Start, function.NameSpan.Start, source);
             bool isExtern = (function.Modifiers & Modifiers.Extern) != 0;
             var import = AttributeNamed(function.Attributes, "Import");
             var export = AttributeNamed(function.Attributes, "Export");
@@ -2410,6 +2477,7 @@ namespace Antril.Binding
                 Error("AN1044", $"`{property.Name}` needs a `get`", source, property.NameSpan);
                 return;
             }
+            StaticNotWritten(owner, property.Modifiers, property.Name, property.Span.Start, property.Type.Span.Start, source);
             bool isStatic = owner.IsModule || owner.IsStatic || (property.Modifiers & Modifiers.Static) != 0;
             bool isVirtual = (property.Modifiers & (Modifiers.Virtual | Modifiers.Override)) != 0;
             if (isVirtual && (!owner.IsClass || isStatic))
@@ -2801,10 +2869,22 @@ namespace Antril.Binding
                     if (!method.IsAbstract)
                         continue; // A default method: the implementer may leave it to the interface.
                     var parameters = method.Parameters.Select(p => Self(p.Substitute(arguments))).ToArray();
-                    bool found = type.Chain().Any(c => c.Type.Methods.TryGetValue(method.Name, out var list)
-                        && list.Any(m => m.IsStatic == method.IsStatic && m.Parameters.Select(p => Self(p.Substitute(c.Arguments))).SequenceEqual(parameters)));
-                    if (!found)
+                    var matching = type.Chain().SelectMany(c => c.Type.Methods.TryGetValue(method.Name, out var list)
+                        ? list.Where(m => m.IsStatic == method.IsStatic && m.Parameters.Select(p => Self(p.Substitute(c.Arguments))).SequenceEqual(parameters))
+                            .Select(m => (Method: m, Result: Self(m.Result.Substitute(c.Arguments))))
+                        : []).FirstOrDefault();
+                    if (matching.Method is null)
+                    {
                         Error("AN1045", $"`{type.Name}` implements `{symbol.Name}` but has no {(method.IsStatic ? "static " : "")}`{method.Name}({string.Join(", ", parameters.Select(p => Shown(p)))})`", type.Scope.Source, declaration.NameSpan);
+                        continue;
+                    }
+                    // The result is the interface's, or (for an interface's result) a type that implements it: `Iterator() :
+                    // ListIterator<T>` gives `IIterable<T>`'s `Iterator() : IIterator<T>`, boxed on the way through the interface. Not a `T : IIterator<…>`:
+                    // a type parameter's value converts to no interface, here or anywhere.
+                    var wanted = Self(method.Result.Substitute(arguments));
+                    if (matching.Result != wanted && !(wanted is H.NamedType iface2 && SymbolOf(iface2) is { IsInterface: true } && Implements(matching.Result, iface2, _ => [])))
+                        Error("AN1045", $"`{type.Name}` implements `{symbol.Name}`: its `{method.Name}` gives `{Shown(matching.Result)}`, where the interface's gives `{Shown(wanted)}` (or a type that implements it)",
+                            type.Scope.Source, matching.Method.Owner == type && matching.Method.NameSpan.Length > 0 ? matching.Method.NameSpan : declaration.NameSpan);
                 }
                 foreach (var (symbol, property, arguments) in InterfaceProperties(iface))
                 {

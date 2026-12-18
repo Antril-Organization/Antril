@@ -341,7 +341,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 }
                 i32 sum = 0;
                 loop (i32 i = 0..1000)
-                    sum += map.TryGet(i, 0);
+                    sum += map.TryGet(i) ?? 0;
                 return sum + map.Count;
             }
 
@@ -999,7 +999,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             public Environs() : i32
             {
                 Stopwatch watch = Stopwatch.StartNew();
-                Thread.Sleep(20);
+                Thread.Sleep(TimeSpan.FromMilliseconds(20));
                 return (watch.ElapsedMilliseconds >= 15 ? 1 : 0) + (Environment.TickCount64 > 0 ? 10 : 0)
                     + (Environment.GetCommandLineArgs().Count >= 0 ? 100 : 0) + (GC.ObjectCount() > 0 ? 1000 : 0);
             }
@@ -1046,12 +1046,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 List<i32> xs = new List<i32>();
                 loop (i32 i = 1..=10)
                     xs.Add(i);
-                List<i32> evens = xs.Where(x => x % 2 == 0);
-                List<str> texts = evens.Select(x => "#" + x);
+                List<i32> evens = xs.Where(x => x % 2 == 0).ToList();
+                List<str> texts = evens.Select(x => "#" + x).ToList();
                 i32 r = evens.Count + (texts[4] == "#10" ? 10 : 0);
                 r += xs.Any(x => x > 9) ? 100 : 0;
                 r += xs.All(x => x > 0) ? 1000 : 0;
-                r += xs.CountWhere(x => x > 7) * 10000;
+                r += xs.Count(x => x > 7) * 10000;
                 r += xs.Aggregate(0, (sum, x) => sum + x) * 100000;
                 i32 limit = 4;
                 r += xs.First(x => x > limit) * 10000000;
@@ -1289,7 +1289,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 return r + (first && current == 5 && !more && !it.Next() ? 10000 : 0);
             }
 
-            public static class Closing { public: static i32 closed; }
+            public static class Closing { public: i32 closed; }
 
             public Guarded(i32 to) : Iterator<i32>
             {
@@ -1380,7 +1380,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             public async Sum2() : Task<i32>
             {
                 i32 a = await Fetch2(1);
-                await Task.Delay(1);
+                await Task.Delay(TimeSpan.FromMilliseconds((i64)1));
                 i32 b = await Fetch2(20);
                 return a + b;
             }
@@ -1539,7 +1539,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                     last = p.Key;
                 }
                 r += ordered && map.Count == 19 ? 10 : 0;
-                r += map[14] == "v2" && map.MinKey() == 0 && map.MaxKey() == 19 && map.TryGet(5, "none") == "none" ? 100 : 0;
+                r += map[14] == "v2" && map.MinKey() == 0 && map.MaxKey() == 19 && (map.TryGet(5) ?? "none") == "none" ? 100 : 0;
                 SortedSet<str> set = new SortedSet<str>();
                 set.Add("pera");
                 set.Add("ajo");
@@ -1729,7 +1729,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 i32 r = total.Load() == 8000 ? 1 : 0;
                 r += tally.Count == 2000 ? 10 : 0;
                 r += otherIds.Load() == 4 && Thread.CurrentId == 1 ? 100 : 0;
-                bool joined = threads[0].Join(10) && !threads[0].IsAlive && threads[0].ManagedThreadId > 1;
+                bool joined = threads[0].Join(TimeSpan.FromMilliseconds(10)) && !threads[0].IsAlive && threads[0].ManagedThreadId > 1;
                 AtomicI64 swap = new AtomicI64(5);
                 bool atomics = swap.CompareExchange(9, 5) == 5 && swap.Load() == 9 && swap.CompareExchange(1, 5) == 9 && swap.Exchange(3) == 9 && swap.Add(4) == 7;
                 return r + (joined ? 1000 : 0) + (atomics ? 10000 : 0);
@@ -1753,7 +1753,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                             if (now <= seen || most.CompareExchange(now, seen) == seen)
                                 break;
                         }
-                        Thread.Sleep(2);
+                        Thread.Sleep(TimeSpan.FromMilliseconds(2));
                         inside.Decrement();
                         gate.Release();
                         done.Signal();
@@ -1765,13 +1765,13 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 AtomicI32 started = new AtomicI32();
                 Thread waiter = new Thread(() => { go.WaitOne(); started.Increment(); });
                 waiter.Start();
-                Thread.Sleep(5);
+                Thread.Sleep(TimeSpan.FromMilliseconds(5));
                 r += started.Load() == 0 ? 10 : 0;
                 go.Set();
                 waiter.Join();
-                r += started.Load() == 1 && go.WaitOne(0) ? 100 : 0;
+                r += started.Load() == 1 && go.WaitOne(TimeSpan.FromMilliseconds(0)) ? 100 : 0;
                 AutoResetEvent once = new AutoResetEvent(true);
-                r += once.WaitOne(0) && !once.WaitOne(0) ? 1000 : 0;
+                r += once.WaitOne(TimeSpan.FromMilliseconds(0)) && !once.WaitOne(TimeSpan.FromMilliseconds(0)) ? 1000 : 0;
                 BlockingCollection<i32> queue = new BlockingCollection<i32>();
                 Thread producer = new Thread(() => { loop (i32 i = 1..201) queue.Add(i); queue.CompleteAdding(); });
                 producer.Start();
@@ -1783,7 +1783,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 Mutex m = new Mutex();
                 Condition c = new Condition();
                 m.Lock();
-                bool timedOut = !c.Wait(m, 5);
+                bool timedOut = !c.Wait(m, TimeSpan.FromMilliseconds(5));
                 m.Unlock();
                 return r + (timedOut && m.TryLock() ? 100000 : 0);
             }
@@ -1857,7 +1857,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
 
             public async StopAfter(Spinner s, i32 milliseconds) : Task<i32>
             {
-                await Task.Delay(milliseconds);
+                await Task.Delay(TimeSpan.FromMilliseconds(milliseconds));
                 s.Stop = true;
                 return s.Turns;
             }
@@ -2971,9 +2971,9 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             {
                 i32 r = 0;
                 JsonValue v = JsonValue.Parse(" { \"name\": \"Ana\", \"age\": 31, \"tags\": [\"a\", \"b\"], \"ok\": true, \"none\": null, \"pi\": 3.5 } ");
-                r += v.Kind == JsonKind.Object && v.Count == 6 && v.Get("name") is JsonValue n && n.AsString == "Ana" ? 1 : 0;
-                r += v.Get("age") is JsonValue a && a.AsNumber == 31.0 && v.Get("tags") is JsonValue t && t.Count == 2 && t.At(1).AsString == "b" ? 10 : 0;
-                r += v.Get("ok") is JsonValue o && o.AsBool && v.Get("none") is JsonValue z && z.IsNull && v.Get("missing") == null ? 100 : 0;
+                r += v.Kind == JsonKind.Object && v.Count == 6 && v.TryGet("name") is JsonValue n && n.AsString == "Ana" ? 1 : 0;
+                r += v.TryGet("age") is JsonValue a && a.AsNumber == 31.0 && v.TryGet("tags") is JsonValue t && t.Count == 2 && t.At(1).AsString == "b" ? 10 : 0;
+                r += v.TryGet("ok") is JsonValue o && o.AsBool && v.TryGet("none") is JsonValue z && z.IsNull && v.TryGet("missing") == null ? 100 : 0;
                 r += v.ToString() == "{\"name\":\"Ana\",\"age\":31,\"tags\":[\"a\",\"b\"],\"ok\":true,\"none\":null,\"pi\":3.5}" ? 1000 : 0;
                 JsonValue built = JsonValue.NewObject().Set("s", JsonValue.Of("q\"\n\\x")).Set("n", JsonValue.Of(-2)).Set("l", JsonValue.NewArray().Add(JsonValue.Of(1)).Add(JsonValue.Null()));
                 str text = built.ToString();
@@ -3546,17 +3546,17 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 l.Exit();
                 l.Dispose();
                 ManualResetEvent manual = new ManualResetEvent(true);
-                r += manual.WaitOne(0) ? 1 : 0;
+                r += manual.WaitOne(TimeSpan.FromMilliseconds(0)) ? 1 : 0;
                 manual.Dispose();
                 AutoResetEvent auto = new AutoResetEvent(true);
-                r += auto.WaitOne(0) && !auto.WaitOne(0) ? 10 : 0;
+                r += auto.WaitOne(TimeSpan.FromMilliseconds(0)) && !auto.WaitOne(TimeSpan.FromMilliseconds(0)) ? 10 : 0;
                 auto.Dispose();
                 SemaphoreSlim gate = new SemaphoreSlim(1);
                 gate.Wait();
                 gate.Release();
                 gate.Dispose();
                 CountdownEvent count = new CountdownEvent(1);
-                r += count.Signal() && count.Wait(0) ? 100 : 0;
+                r += count.Signal() && count.Wait(TimeSpan.Zero) ? 100 : 0;
                 count.Dispose();
                 ConcurrentQueue<i32> queue = new ConcurrentQueue<i32>();
                 queue.Enqueue(5);
@@ -3581,7 +3581,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
 
             public async AwaitsPoolWork() : Task<i32>
             {
-                i32 value = await Task.Run<i32>(() => { Thread.Sleep(5); return 21; });
+                i32 value = await Task.Run<i32>(() => { Thread.Sleep(TimeSpan.FromMilliseconds(5)); return 21; });
                 return value * 2;
             }
 
@@ -3589,12 +3589,12 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
             {
                 // A 1 s Task.Delay is pending while pool work of 5 ms is waited for: the scheduler wakes when the work
                 // finishes (the timer only bounds its sleep), so the wait takes milliseconds, not the second.
-                Task late = Task.Delay(1000);
+                Task late = Task.Delay(TimeSpan.FromSeconds((i64)1));
                 Stopwatch watch = Stopwatch.StartNew();
                 i32 doubled = AwaitsPoolWork().Result;
                 i64 awaited = watch.ElapsedMilliseconds;
                 watch.Restart();
-                Task.Run(() => { Thread.Sleep(5); }).Wait();
+                Task.Run(() => { Thread.Sleep(TimeSpan.FromMilliseconds(5)); }).Wait();
                 i64 waited = watch.ElapsedMilliseconds;
                 i32 r = doubled == 42 && awaited < 500 ? 1 : 0;
                 r += waited < 500 ? 10 : 0;
@@ -3888,11 +3888,11 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 str text = o.ToString();
                 JsonValue back = JsonValue.Parse(text);
                 r += back.Count == 20000 && back.KeyAt(19999) == "key19999" && back.ValueAt(5).AsString == "five" && back.ToString() == text ? 1 : 0;
-                r += back.Get("key12345") is JsonValue v && v.AsNumber == 12345.0 && back.Has("key0") && !back.Has("key20000") && back.Get("key") == null ? 10 : 0;
+                r += back.TryGet("key12345") is JsonValue v && v.AsNumber == 12345.0 && back.Has("key0") && !back.Has("key20000") && back.TryGet("key") == null ? 10 : 0;
                 JsonValue d = JsonValue.Parse("{\"a\":1,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,\"h\":8,\"i\":9,\"a\":10,\"j\":11}");
                 r += d.Count == 10 && d.KeyAt(0) == "a" && d.ValueAt(0).AsNumber == 10.0 && d.ToString() == "{\"a\":10,\"b\":2,\"c\":3,\"d\":4,\"e\":5,\"f\":6,\"g\":7,\"h\":8,\"i\":9,\"j\":11}" ? 100 : 0;
                 JsonValue rows = JsonValue.Parse("[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"},{\"i\\u0064\":3,\"n\":\"\\\"z\\\"\"}]");
-                r += rows.At(2).Get("id") is JsonValue id && id.AsNumber == 3.0 && rows.At(1).KeyAt(0) == "id" && rows.ToString() == "[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"},{\"id\":3,\"n\":\"\\\"z\\\"\"}]" ? 1000 : 0;
+                r += rows.At(2).TryGet("id") is JsonValue id && id.AsNumber == 3.0 && rows.At(1).KeyAt(0) == "id" && rows.ToString() == "[{\"id\":1,\"n\":\"x\"},{\"id\":2,\"n\":\"y\"},{\"id\":3,\"n\":\"\\\"z\\\"\"}]" ? 1000 : 0;
                 u8[] units = [1, 31, 34, 92, 65, 10];
                 str controls = JsonValue.Of(new String<u8>(units)).ToString();
                 JsonValue numbers = JsonValue.Parse("[1,-2,3.5,-0,1e2,123456789012345,1234567890123456,0.000001]");
@@ -4127,7 +4127,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
         ("Paths", 111111, "Path: GetFileName, GetExtension, GetDirectoryName, ChangeExtension, Combine"),
         ("Environs", 1111, "Stopwatch, Thread.Sleep, Environment, GC"),
         ("Lambdas", 782112430, "lambdas: captured locals and `this`, a closure returned, method groups, nested lambdas"),
-        ("Functional", 755531115, "List: Where, Select, Any, All, CountWhere, Aggregate, First, RemoveAll"),
+        ("Functional", 755531115, "List: Where, Select, Any, All, Count, Aggregate, First, RemoveAll"),
         ("SortBy", 3251111, "List.Sort and Array.Sort with a comparison, Array.ForEach, FindIndex"),
         ("Nullables", 207511123, "nullable values: TryParse, `??`, `== null`, HasValue, Value, `is T v`"),
         ("ParseLimits", 131071, "integer Parse/TryParse at the limits: MinValue and MaxValue of i32, i64, i128, u128, i256, u256 parse, one past them is null, Int32.Parse throws a FormatException"),
@@ -4619,7 +4619,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 loop (i32 round = 0..n)
                 {
                     loop (str word in text.Split(' '))
-                        counts[word] = counts.TryGet(word, 0) + 1;
+                        counts[word] = (counts.TryGet(word) ?? 0) + 1;
                 }
                 return counts["the"] + counts.Count;
             }
@@ -4632,7 +4632,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                     map[i.ToString()] = i;
                 i32 total = 0;
                 loop (i32 i = 0..n)
-                    total += map.TryGet((i % 600000).ToString(), 0) & 1;
+                    total += (map.TryGet((i % 600000).ToString()) ?? 0) & 1;
                 return total;
             }
 
@@ -4756,8 +4756,8 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 List<i32> xs = new List<i32>(n);
                 loop (i32 i = 0..n)
                     xs.Add(i);
-                List<i32> kept = xs.Where(x => x % 3 != 0);
-                List<i64> squares = kept.Select(x => (i64)x * x % 1000);
+                List<i32> kept = xs.Where(x => x % 3 != 0).ToList();
+                List<i64> squares = kept.Select(x => (i64)x * x % 1000).ToList();
                 i64 total = squares.Aggregate((i64)0, (sum, x) => sum + x);
                 return (i32)(total % 1000000) + kept.Count;
             }
