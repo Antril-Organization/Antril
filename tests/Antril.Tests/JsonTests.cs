@@ -48,7 +48,7 @@ public sealed class JsonTests : CheckedTest
         Main()
         {
         	loop (str text in ["9223372036854775807", "9223372036854775808", "18446744073709551615", "18446744073709551616", "-9223372036854775808", "-1",
-        		"1.50", "1.0", "25e2", "1e400", "0.1000000000000000055511151231257827", "123456789012345678901234567890"])
+        		"1.50", "1.0", "25e2", "1e19", "9223372036854775808.0", "1844674407370955161.5e1", "2e19", "-1e19", "1e400", "0.1000000000000000055511151231257827", "123456789012345678901234567890"])
         		Show(text);
         	Console.WriteLine(JsonValue.Of(18446744073709551615u64).ToString() + " " + JsonValue.Parse("1.50").NumberText + " " + JsonValue.Parse("1.50").AsNumber);
         	JsonValue text = JsonValue.Of("a");
@@ -67,6 +67,11 @@ public sealed class JsonTests : CheckedTest
         1.50 - -
         1 1 1
         2500 2500 2500
+        1e19 - 10000000000000000000
+        9223372036854775808.0 - 9223372036854775808
+        1844674407370955161.5e1 - 18446744073709551615
+        2e19 - -
+        -1e19 - -
         1e400 - -
         0.1000000000000000055511151231257827 - -
         123456789012345678901234567890 - -
@@ -122,6 +127,7 @@ public sealed class JsonTests : CheckedTest
         		ToJson() : JsonValue => JsonValue.Of("day " + Number);
         		static FromJson(JsonValue json) : Day { Day d = new Day(); d.Number = i32.Parse(json.AsString.Substring(4)); return d; }
         }
+        class Twice : IJson<Twice> { public: i32 Id; [JsonName("Id")] i32 Other; }
         Wrong(str text)
         {
         	try { Json.Deserialize<User>(text); Console.WriteLine("read"); }
@@ -139,8 +145,12 @@ public sealed class JsonTests : CheckedTest
         	Wrong("{\"Homes\":[{},{\"zip\":\"no\"}]}");
         	Wrong("{\"Level\":300}");
         	Wrong("{\"Rates\":{\"x\":true}}");
+        	Wrong("{\"Rates\":{\"[0]\":true}}");
+        	Wrong("{\"Rates\":{\"a.b\":true}}");
         	Wrong("{\"Name\":null}");
         	Wrong("[]");
+        	try { Json.Serialize(new Twice()); Console.WriteLine("written"); }
+        	catch (InvalidOperationException e) { Console.WriteLine(e.Message); }
         }
         """, """
         true 7 2
@@ -149,9 +159,27 @@ public sealed class JsonTests : CheckedTest
         Homes[1].zip: the JSON value is not a number
         Level: the JSON number 300 is not between 0 and 255
         Rates.x: the JSON value is not a number
+        Rates["[0]"]: the JSON value is not a number
+        Rates["a.b"]: the JSON value is not a number
         Name: the JSON value is not a string
         the JSON value is not an object
+        two fields are written as the JSON member `Id`
         """);
+
+    /// <summary>A number in an <c>any</c> has its interfaces in its table: their methods come with it only when something looks them up.</summary>
+    [Theory]
+    [InlineData("any x = 5; Console.WriteLine(x);", false)]
+    [InlineData("IJson<i32> x = 5; Console.WriteLine(x.ToJson().ToString());", true)]
+    public void JSON_is_left_out_of_programs_that_do_not_use_it(string body, bool used)
+    {
+        var program = CoreLibrary.CompileAgainst([new Antril.Syntax.SourceText($"import System;\nimport System.Text;\nMain() {{ {body} }}\n", "program.ant")], "Program");
+        Assert.True(program.Success, string.Join("\n", program.Diagnostics));
+        var (lowered, error) = CoreLibrary.LinkAndLower(program, "Program");
+        Assert.True(lowered is { Success: true }, error ?? string.Join("\n", lowered!.Errors));
+        var thunks = lowered.Module!.Functions.Where(f => f.Name.Contains("Int32$box.$itable.") && f.Name.Contains("ToJson")).ToList();
+        Assert.NotEmpty(thunks);
+        Assert.All(thunks, f => Assert.Equal(!used, f.Blocks is [{ Terminator: Larva.IR.UnreachableTerminator }]));
+    }
 
     [Fact]
     public void A_field_JSON_has_no_way_to_write_is_an_error_of_the_compiler()

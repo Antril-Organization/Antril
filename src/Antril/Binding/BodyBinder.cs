@@ -719,7 +719,7 @@ namespace Antril.Binding
                 {
                     Push(loop.Span);
                     var type = Resolve(loop.Type) ?? ErrorType;
-                    binder.CheckDeclared(type, OwnGeneric, source, loop.Type.Span);
+                    binder.CheckDeclared(type, OwnGeneric, source, loop.Type.Span, into: bag);
                     var initial = Convert(Expression(loop.Initial, type), type, loop.Initial.Span);
                     int variable = Declare(loop.Name, type, loop.Span);
                     var condition = Condition(loop.Condition);
@@ -867,7 +867,7 @@ namespace Antril.Binding
             Push(loop.Span);
             var collection = Expression(loop.Collection, null);
             var type = Resolve(loop.Type) ?? ErrorType;
-            binder.CheckDeclared(type, OwnGeneric, source, loop.Type.Span);
+            binder.CheckDeclared(type, OwnGeneric, source, loop.Type.Span, into: bag);
             H.Stmt result;
             if (IsError(collection.Type))
             {
@@ -955,7 +955,7 @@ namespace Antril.Binding
         private H.Stmt LocalDeclaration(LocalDeclStmt local)
         {
             var type = Resolve(local.Type) ?? ErrorType;
-            binder.CheckDeclared(type, OwnGeneric, source, local.Type.Span);
+            binder.CheckDeclared(type, OwnGeneric, source, local.Type.Span, into: bag);
             if (type == H.HirType.Void)
             {
                 Error("AN2015", "a variable cannot be void", local.Type.Span);
@@ -1315,7 +1315,7 @@ namespace Antril.Binding
                 case CastExpr cast:
                 {
                     var type = Resolve(cast.Type) ?? ErrorType;
-                    binder.CheckDeclared(type, OwnGeneric, source, cast.Type.Span);
+                    binder.CheckDeclared(type, OwnGeneric, source, cast.Type.Span, into: bag);
                     var value = Expression(cast.Operand, type is H.PrimitiveType && Computes(cast.Operand) ? null : type);
                     contextual.Remove(value); // `(u256)0 - (u256)1`: a cast literal says its type itself, and wraps as the run time does
                     return Convert(value, type, cast.Span, explicitly: true);
@@ -1359,7 +1359,7 @@ namespace Antril.Binding
                 case NewArrayExpr n:
                 {
                     var element = Resolve(n.Element) ?? ErrorType;
-                    binder.CheckDeclared(element, OwnGeneric, source, n.Element.Span);
+                    binder.CheckDeclared(element, OwnGeneric, source, n.Element.Span, into: bag);
                     if (n.Lengths.Length > 8)
                         return Failed("AN2021", "an array has at most 8 dimensions", n.Span);
                     if (!IsError(element) && !Zeroable(element))
@@ -1400,7 +1400,7 @@ namespace Antril.Binding
                 case DefaultExpr d:
                 {
                     var type = Resolve(d.Type) ?? ErrorType;
-                    binder.CheckDeclared(type, OwnGeneric, source, d.Type.Span);
+                    binder.CheckDeclared(type, OwnGeneric, source, d.Type.Span, into: bag);
                     // A type that is never null has no default (it would be null).
                     if (!IsError(type) && !Zeroable(type))
                         return Failed("AN2151", $"a `{Show(type)}` has no default (it is never null): write a value, or use `default({Show(type)}?)`", d.Span);
@@ -2424,7 +2424,7 @@ namespace Antril.Binding
                 // `Calc<P>.Sum(…)`: the arguments meet the type's constraints, as they do where a type is written.
                 var arguments = TypeArguments(written);
                 if (!arguments.Any(IsError))
-                    binder.CheckDeclared(type.Type.Substitute(arguments), OwnGeneric, source, target.Span, values: false);
+                    binder.CheckDeclared(type.Type.Substitute(arguments), OwnGeneric, source, target.Span, values: false, into: bag);
                 return arguments;
             }
             if (written.Length == 0 && owner.Chain().Any(c => c.Type == type))
