@@ -106,6 +106,15 @@ public sealed class FilesAndCryptographyTests : CheckedTest
             	try { shown.SignData(data); }
             	catch (CryptographicException e) { Console.WriteLine(e.Message); }
             	made.Dispose();
+            	// The tag and the output in one array: the tag is read before it is written over.
+            	AesGcm small = new AesGcm(new u8[16]);
+            	u8[] block = new u8[16];
+            	u8[] both = new u8[16];
+            	small.Encrypt(nonce, new u8[16], block, both, []);
+            	small.Decrypt(nonce, block, both, both, []);
+            	Console.WriteLine(Convert.ToHexString(both));
+            	small.Dispose();
+            	Console.WriteLine("end");
             }
             """, """
             5bc94fbc3221a5db94fae95ae7121a47 true
@@ -117,6 +126,8 @@ public sealed class FilesAndCryptographyTests : CheckedTest
             true false false
             true false true false
             ECDSA: a public key cannot sign
+            00000000000000000000000000000000
+            end
             """);
     }
 }

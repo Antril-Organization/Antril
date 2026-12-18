@@ -52,10 +52,12 @@ public sealed class DecompilerRoundTripTests : CheckedTest
                 Empty() : bool
                 {
                     u8* none = null;
-                    unsafe { return none == null && kept == null; }
+                    unsafe { return none == null && kept == null && Which((i32*)null) == 2; }
                 }
+                static Which(u8* at) : i32 => 1;
+                static Which(i32* at) : i32 => 2;
         }
-        """, ["Holder"], "u8* none = null;");
+        """, ["Holder"], "u8* none = null;", "Which((i32*)null)");
 
     [Fact]
     public void Overload_arguments_and_declared_shift_grouping_survive_printing()

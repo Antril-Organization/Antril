@@ -31,9 +31,13 @@ namespace Antril.Services
             this.body = body;
             this.imports = imports;
             names = GenericNames.Of(owner, member);
+            inUnsafe = member.Method is { } method && (method.Flags & H.MethodFlags.Unsafe) != 0;
             parameters = (accessor ?? member.Method)?.Parameters ?? [];
             localNames = [.. body.Locals.Select(l => l.Name.StartsWith('$') ? "_" + l.Name[1..] : l.Name)];
         }
+
+        /// <summary>Whether what is being written is unsafe code.</summary>
+        private bool inUnsafe;
 
         private string Type(H.HirType local) => view.TypeIn(local, owner, names, imports);
 
@@ -197,9 +201,14 @@ namespace Antril.Services
                     Block(text, r.Body, indent);
                     return;
                 case H.UnsafeStmt u:
+                {
                     text.Append(indent).Append("unsafe\n");
+                    bool outer = inUnsafe;
+                    inUnsafe = true;
                     Block(text, u.Body, indent);
+                    inUnsafe = outer;
                     return;
+                }
                 case H.CheckedStmt c:
                     text.Append(indent).Append(c.Checked ? "checked\n" : "unchecked\n");
                     Block(text, c.Body, indent);
@@ -620,12 +629,15 @@ namespace Antril.Services
                     // `.Value` is a nullable number's; an object, an `any` or a value checked not null reads with `!`.
                     return Expr(c.Value, 15) + (c.Type is H.PrimitiveType ? ".Value" : "!");
                 // A null pointer: the cast would need unsafe code.
-                case not H.ConversionKind.Numeric when c.Type is H.PointerType && c.Value is H.LiteralExpr { Value: H.IntegerConstant { Value.IsZero: true } }:
+                case var _ when NullPointer(c):
                     return "null";
                 default:
                     return Wrap($"({Type(c.Type)}){Expr(c.Value, 14)}", 14, minimum);
             }
         }
+
+        private static bool NullPointer(H.Expr e) =>
+            e is H.ConvertExpr { Type: H.PointerType, Value: H.LiteralExpr { Value: H.IntegerConstant { Value.IsZero: true } } };
 
         private static bool Widening(H.HirType from, H.HirType to)
         {
@@ -671,7 +683,9 @@ namespace Antril.Services
             }
         }
 
-        private string Arguments(H.Expr[] arguments) => string.Join(", ", arguments.Select(a => Expr(a, 1)));
+        private string Arguments(H.Expr[] arguments) => string.Join(", ", arguments.Select(a =>
+            // In unsafe code a null pointer keeps its cast, which may be what chose the overload; elsewhere there is none to write.
+            inUnsafe && NullPointer(a) ? $"({Type(a.Type)})null" : Expr(a, 1)));
 
         // ── Patterns ───────────────────────────────────────
 
