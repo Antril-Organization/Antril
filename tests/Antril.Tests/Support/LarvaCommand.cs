@@ -11,8 +11,12 @@ internal static class LarvaCommand
     /// <summary>The longest a command may take (a build with LLVM included).</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(3);
 
-    /// <summary>Runs larva in <paramref name="folder"/> (the current folder when null), with <paramref name="environment"/> on top of the process's.</summary>
-    public static (int Code, string Output) Run(IReadOnlyDictionary<string, string>? environment, string? folder, params string[] arguments)
+    /// <summary>Runs larva in <paramref name="folder"/> (the current folder when null), with <paramref name="environment"/> on top of the process's. The programs it builds are the optimized ones (LLVM at -O3), which have the most that can go wrong.</summary>
+    public static (int Code, string Output) Run(IReadOnlyDictionary<string, string>? environment, string? folder, params string[] arguments) =>
+        RunAsGiven(environment, folder, arguments is ["build" or "run", ..] ? [arguments[0], "--release", .. arguments[1..]] : arguments);
+
+    /// <summary>The same with the arguments as they are: what a user who writes just that gets.</summary>
+    public static (int Code, string Output) RunAsGiven(IReadOnlyDictionary<string, string>? environment, string? folder, params string[] arguments)
     {
         var start = new ProcessStartInfo("dotnet")
         {
