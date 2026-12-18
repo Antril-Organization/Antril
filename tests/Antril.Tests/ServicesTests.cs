@@ -194,8 +194,8 @@ public sealed class ServicesTests : CheckedTest
         LanguageViews.Register(antril);
         Check("views by name and extension", LanguageViews.Get("hir") is HirView && LanguageViews.Get(".ant") == antril && LanguageViews.Get("antril") == antril);
         var text = catalog.Find("System.String")!;
-        Check("Antril header", antril.Header(text) == "public final class String<T : [u8, u16, u32]> : IHashable<String<T>>, IComparable<String<T>>, IToString, IIterable<T>, IIndexable<i32, T>", antril.Header(text));
-        Check("HIR header", hir.Header(text) == "public class System.String<T> : System.Any, System.IHashable<System.String<T>>, System.IComparable<System.String<T>>, System.IToString, System.IIterable<T>, System.IIndexable<i32, T>", hir.Header(text));
+        Check("Antril header", antril.Header(text) == "public final class String<T : [u8, u16, u32]> : IHashable<String<T>>, IJson<String<T>>, IComparable<String<T>>, IToString, IIterable<T>, IIndexable<i32, T>", antril.Header(text));
+        Check("HIR header", hir.Header(text) == "public class System.String<T> : System.Any, System.IHashable<System.String<T>>, System.Text.IJson<System.String<T>>, System.IComparable<System.String<T>>, System.IToString, System.IIterable<T>, System.IIndexable<i32, T>", hir.Header(text));
         var dictionary = catalog.Find("System.Collections.Dictionary")!;
         Check("generic constraints in the header", antril.Header(dictionary) == "public class Dictionary<K : IHashable<K>, V> : IIterable<KeyValuePair<K, V>>, IMutableIndexable<K, V>", antril.Header(dictionary));
         var sort = catalog.Find("System.Array")!.Declared.First(m => m.Name == "Sort" && m.Parameters.Count == 2 && m.Parameters[1].Type is H.FuncType);
