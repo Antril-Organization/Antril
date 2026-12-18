@@ -180,6 +180,10 @@ public sealed class TestCommandTests : CheckedTest
             	[Case(1e300)] TooLarge(f32 x) { }
             }
             """);
+        // A program: outside Windows it is the file `bin/test`, where the tests' folder would go.
+        string queen = Path.Combine(folder, "project.queen");
+        File.WriteAllText(queen, File.ReadAllText(queen).Replace("type: library", "type: exe"));
+        File.WriteAllText(Path.Combine(folder, "Main.ant"), "Main() { }\n");
         Directory.CreateDirectory(Path.Combine(folder, "bin"));
         if (!OperatingSystem.IsWindows())
             File.WriteAllText(Path.Combine(folder, "bin", "test"), "the program");
