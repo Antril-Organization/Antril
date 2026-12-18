@@ -1279,7 +1279,7 @@ namespace Antril.Services
         }
 
 
-        public IReadOnlyList<Problem> Problems => problems ??= [.. diagnostics.Where(d => d.Source == source).Select(d =>
+        public IReadOnlyList<Problem> Problems => problems ??= [.. diagnostics.Select(Here).OfType<Diagnostic>().Select(d =>
         {
             var (line, column) = source.LineColumn(d.Span.Start);
             var (endLine, endColumn) = source.LineColumn(d.Span.End);
@@ -1287,9 +1287,9 @@ namespace Antril.Services
             {
                 Related = [.. d.Related.Select(r =>
                 {
-                    var (l, c) = source.LineColumn(r.Span.Start);
-                    var (el, ec) = source.LineColumn(r.Span.End);
-                    return new ProblemPlace(l, c, el, ec, r.Message);
+                    var (l, c) = r.Source.LineColumn(r.Span.Start);
+                    var (el, ec) = r.Source.LineColumn(r.Span.End);
+                    return new ProblemPlace(l, c, el, ec, r.Message) { Path = r.Source == source ? null : r.Source.Path };
                 })],
                 Fixes = [.. d.Fixes.Select(f =>
                 {
@@ -1300,5 +1300,18 @@ namespace Antril.Services
             };
         })];
         private Problem[]? problems;
+
+        /// <summary>
+        /// The diagnostic as this document shows it, or null when it is another file's. A name declared here and again in
+        /// another file is said there (this document is bound first): it is said here too, pointing at the other one.
+        /// </summary>
+        private Diagnostic? Here(Diagnostic diagnostic)
+        {
+            if (diagnostic.Source == source)
+                return diagnostic;
+            if (diagnostic.Code is not ("AN1002" or "AN1004" or "AN1020" or "AN1030" or "AN1031") || diagnostic.Related.FirstOrDefault(r => r.Source == source) is not { } first)
+                return null;
+            return diagnostic with { Source = source, Span = first.Span, Fixes = [], Related = [new RelatedPlace(diagnostic.Source, diagnostic.Span, "the other declaration is here")] };
+        }
     }
 }
