@@ -39,7 +39,7 @@ namespace Antril.Binding
         public static Origin? OriginOf(MemberDecl member) => origins.TryGetValue(member, out var origin) ? origin : null;
 
         /// <summary>A field of the implementing type; <see cref="TypeName"/>: its type as written, without a nullable's <c>?</c>.</summary>
-        private sealed record Field(string Name, TypeSyntax Type, AttributeSyntax[] Attributes, string TypeName);
+        private sealed record Field(string Name, TypeSyntax Type, AttributeSyntax[] Attributes, string TypeName, FieldPlace Place);
 
         private static bool HasDerived(TypeDecl type) => type.Kind == TypeKind.Interface && type.Members.Any(m => (m.Modifiers & Modifiers.Derive) != 0);
 
@@ -203,10 +203,10 @@ namespace Antril.Binding
                 switch (member)
                 {
                     case FieldDecl field when (field.Modifiers & (Modifiers.Static | Modifiers.Const)) == 0:
-                        fields.Add(new Field(field.Name, field.Type, field.Attributes, Text(field.Type)));
+                        fields.Add(new Field(field.Name, field.Type, field.Attributes, Text(field.Type), new FieldPlace(field.Name, unit.Source, field.Type.Span)));
                         break;
                     case PropertyDecl property when (property.Modifiers & Modifiers.Static) == 0 && property.Accessors.Length > 0 && property.Accessors.All(a => a.Body is null && !a.IsAbstract):
-                        fields.Add(new Field(property.Name, property.Type, property.Attributes, Text(property.Type)));
+                        fields.Add(new Field(property.Name, property.Type, property.Attributes, Text(property.Type), new FieldPlace(property.Name, unit.Source, property.Type.Span)));
                         break;
                 }
             }
@@ -253,7 +253,7 @@ namespace Antril.Binding
                 int index = i;
                 var body = AstRewriter.Rewrite(loop.Body, n => Fact(n, loop.Name, fieldName, field, index, fields.Count));
                 // A loop inside the loop (over the same fields: pairs of fields) unrolls inside each copy.
-                copies.Add(AstRewriter.Rewrite(body, n => Unroll(n, self, fields, source, diagnostics)));
+                copies.Add(new BlockStmt([AstRewriter.Rewrite(body, n => Unroll(n, self, fields, source, diagnostics))], loop.Span) { Copied = field.Place });
             }
             return new BlockStmt([.. copies], loop.Span);
         }

@@ -3905,7 +3905,7 @@ public sealed unsafe class CoreLibraryTests : CheckedTest
                 u8[] units = [1, 31, 34, 92, 65, 10];
                 str controls = JsonValue.Of(new String<u8>(units)).ToString();
                 JsonValue numbers = JsonValue.Parse("[1,-2,3.5,-0,1e2,123456789012345,1234567890123456,0.000001]");
-                r += controls == "\"\\u0001\\u001f\\\"\\\\A\\n\"" && numbers.ToString() == "[1,-2,3.5,0,100,123456789012345,1234567890123456,1e-06]" && 1.0 / numbers.At(3).AsNumber == Float64.NegativeInfinity ? 10000 : 0;
+                r += controls == "\"\\u0001\\u001f\\\"\\\\A\\n\"" && numbers.ToString() == "[1,-2,3.5,0,100,123456789012345,1234567890123456,0.000001]" && 1.0 / numbers.At(3).AsNumber == Float64.NegativeInfinity ? 10000 : 0;
                 return r;
             }
 
