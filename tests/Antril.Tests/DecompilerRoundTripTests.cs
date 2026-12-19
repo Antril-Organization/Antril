@@ -60,6 +60,20 @@ public sealed class DecompilerRoundTripTests : CheckedTest
         """, ["Holder"], "u8* none = null;", "Which((i32*)null)");
 
     [Fact]
+    public void Type_arguments_a_call_needs_are_written() => RoundTrip("type arguments", """
+        import System.Threading.Tasks;
+        public class Work
+        {
+            func<i32>? then;
+            public:
+                One() : i32 => 1;
+                Later() : Task<i32> => Task.Run<i32>(() => One());
+                Now() : Task<i32> => Task<i32>.FromResult(2);
+                Keep() { then = n => One(); }
+        }
+        """, ["Work"], "Task.Run<i32>(() => One())", "Task<i32>.FromResult(2)");
+
+    [Fact]
     public void Overload_arguments_and_declared_shift_grouping_survive_printing()
     {
         RoundTrip("overload and shifts", """

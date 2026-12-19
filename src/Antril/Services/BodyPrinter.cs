@@ -548,7 +548,13 @@ namespace Antril.Services
                 typeArguments = "";
             string target, marked = Marked(name, call.Method, H.MemberKind.Method);
             if (call.Receiver is null)
-                target = StaticPrefix(declaring) + marked;
+            {
+                // A generic type's static function is called on the type with its arguments (`Task<i32>.FromResult(1)`).
+                string prefix = StaticPrefix(declaring);
+                if (prefix.Length > 0 && declaring is { IsModule: false, Arity: > 0 } && call.TypeArguments.Length >= declaring.Arity)
+                    prefix = $"{prefix[..^1]}<{string.Join(", ", call.TypeArguments.Take(declaring.Arity).Select(Type))}>.";
+                target = prefix + marked;
+            }
             else if (call.Receiver is H.ThisExpr && call.NonVirtual && declaring != owner)
                 target = "base." + marked;
             else if (call.Receiver is H.ThisExpr && !Shadowed(name))
@@ -584,6 +590,12 @@ namespace Antril.Services
             for (int g = 0; g < method.Generics.Count; g++)
             {
                 if (!method.Parameters.Any(p => Mentions(p.Type, g)))
+                    return false;
+                // Known only by what a lambda returns, where another function of the name takes one that returns nothing: the
+                // call without it is that one's (`Task.Run(() => F())`).
+                if (method.Parameters.All(p => !Mentions(p.Type, g) || p.Type is H.FuncType f && !f.Parameters.Any(q => Mentions(q, g)))
+                    && member.Type.Declared.Any(m => m.Method is { Generics.Count: 0 } other && other.Name == method.Name && other.Parameters.Count == method.Parameters.Count
+                        && other.Parameters.Any(p => p.Type is H.FuncType)))
                     return false;
             }
             return true;

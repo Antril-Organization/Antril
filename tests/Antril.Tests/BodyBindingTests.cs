@@ -65,6 +65,39 @@ public sealed class BodyBindingTests : CheckedTest
         Main() { Console.WriteLine(new Maker().Run() + " " + Make() + " " + Twice(2)); }
         """, "40 40 3 1 4\n");
 
+    /// <summary>A function value that may be null, tested and bound by a pattern, is the function itself (not one held in an `any`).</summary>
+    [Fact]
+    public void A_function_that_may_be_null_is_bound_by_a_pattern() => Prints("nullable function values", """
+        class Holder
+        {
+            public:
+                func<i32>? Twice;
+                func? Say;
+                Run()
+                {
+                    if (Twice is func<i32> f)
+                        f(21);
+                    else
+                        Console.WriteLine("none");
+                    if (Say is func say)
+                        say();
+                }
+        }
+        Show(any? x) : str => x is func<i32> : i32 f ? "held " + f(4) : x is func ? "other" : "no";
+        Main()
+        {
+            Holder h = new Holder();
+            h.Run();
+            func<i32> twice = n => Console.WriteLine(n * 2);
+            h.Twice = twice;
+            h.Say = () => Console.WriteLine("said");
+            h.Run();
+            func<i32> : i32 g = n => n + 1;
+            func plain = () => { };
+            Console.WriteLine(Show(g) + " " + Show(plain) + " " + Show(null));
+        }
+        """, "none\n42\nsaid\nheld 5 other no\n");
+
     [Fact]
     public void Variadic_calls_expand_an_array_or_null_when_it_is_only_applicable_as_an_element() =>
         Prints("whole array or one element", """
