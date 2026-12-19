@@ -44,7 +44,9 @@ public sealed class AsyncNetworkTests : CheckedTest
                 loop (i32 i = 0..20)
                 {
                     await client.WriteAsync("hello " + number);
-                    total += (await client.ReadAsync(100)).Length;
+                    u8[] back = new u8[9];
+                    await client.Stream.ReadExactlyAsync(back, 0, 9);
+                    total += back.Length;
                 }
                 client.ShutdownWrite();
                 if ((await client.ReadAsync(10)) != "")
@@ -164,9 +166,9 @@ public sealed class AsyncNetworkTests : CheckedTest
     private void Runs(string what, string source, string expected)
     {
         expected = expected.ReplaceLineEndings("\n");
-        // With less of everything: the interpreter takes a while for each byte.
-        string inside = ProgramRun.Prints(source.Replace("8000000", "5000").Replace("0..200", "0..10").Replace("201", "11"));
-        Check($"{what} (in the compiler's process)", inside == expected.Replace("36000", "1800"), inside);
+        // With less of everything: in the interpreter the threads take turns, and each wait takes a while.
+        string inside = ProgramRun.Prints(source.Replace("8000000", "5000").Replace("0..200", "0..5").Replace("201", "6").Replace("0..20)", "0..3)"));
+        Check($"{what} (in the compiler's process)", inside == expected.Replace("36000", "135"), inside);
         Directory.CreateDirectory(root);
         File.WriteAllText(Path.Combine(root, "program.ant"), source);
         string program = Path.Combine(root, Platform.Exe("program"));
