@@ -973,7 +973,10 @@ public sealed class WebPlatformTests : CheckedTest
             pipelined.Write("GET /slow HTTP/1.1\r\nHost: x\r\n\r\nGET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
             str both = new StreamReader(pipelined.Stream).ReadToEnd();
             Console.WriteLine("in one go " + (both.Split("HTTP/1.1 200").Count - 1));
-            server.Stop(1000);
+            // The idle ones are cut though their clients do not answer: it does not wait for the time it gives to the others.
+            since = Environment.TickCount64;
+            server.Stop(8000);
+            Console.WriteLine("idle ones cut " + (Environment.TickCount64 - since < 4000));
             i32 ended = 0;
             loop (TcpClient one in idle)
             {
@@ -1031,6 +1034,7 @@ public sealed class WebPlatformTests : CheckedTest
                     few threads true
                     at once 4 true
                     in one go 2
+                    idle ones cut true
                     stopped 300
                     """);
         }
