@@ -813,6 +813,177 @@ public sealed class WebPlatformTests : CheckedTest
         }
         """;
 
+    private const string Connections = """
+        import System;
+        import System.Collections;
+        import System.IO;
+        import System.Net;
+        import System.Text;
+        import System.Threading;
+        import System.Threading.Tasks;
+        import System.Web.Server;
+
+        // A server that says which connection and which of its requests each one is, and closes when asked to.
+        class Counting
+        {
+            public:
+                i32 Connections;
+                TcpListener Listener;
+
+                new() { Listener = TcpListener.Loopback(0); }
+
+                One(TcpClient client, i32 number)
+                {
+                    try
+                    {
+                        StreamReader reader = new StreamReader(client.Stream);
+                        i32 request = 0;
+                        loop (true)
+                        {
+                            if (reader.ReadLine() is not str line)
+                                break;
+                            loop (reader.ReadLine() is str header && header.Length > 0) { }
+                            request++;
+                            str body = number + "." + request;
+                            bool cut = line.Contains("/cut");
+                            client.Write("HTTP/1.1 200 OK\r\nContent-Length: " + body.Length + (line.Contains("/close") ? "\r\nConnection: close" : "") + "\r\n\r\n" + body);
+                            if (cut)
+                                break; // without a word, after answering
+                        }
+                    }
+                    catch (IOException e) { }
+                    client.Close();
+                }
+
+                Serve(i32 count)
+                {
+                    loop (i32 i = 0..count)
+                    {
+                        TcpClient client = Listener.Accept();
+                        i32 number = ++Connections;
+                        new Thread(() => One(client, number)).Start();
+                    }
+                }
+        }
+
+        // A stream that does not know its length.
+        class Drip : Stream
+        {
+            i32 left;
+            public:
+                new(i32 size) { left = size; }
+                override bool CanRead { get => true; }
+                override Read(u8[] buffer, i32 offset, i32 count) : i32
+                {
+                    i32 n = Math.Min(Math.Min(count, left), 777);
+                    loop (i32 i = 0..n)
+                        buffer[offset + i] = (u8)(65 + (left - i) % 26);
+                    left -= n;
+                    return n;
+                }
+        }
+
+        Main()
+        {
+            Counting counting = new Counting();
+            new Thread(() => counting.Serve(4)).Start();
+            str raw = "http://127.0.0.1:" + counting.Listener.Port;
+            Console.WriteLine("kept " + HttpClient.Get(raw + "/a").Body + " " + HttpClient.Get(raw + "/b").Body + " " + HttpClient.Get(raw + "/cut").Body);
+            Thread.Sleep(TimeSpan.FromMilliseconds(50));
+            Console.WriteLine("closed by the server " + HttpClient.Get(raw + "/c").Body + " " + HttpClient.Get(raw + "/close").Body + " " + HttpClient.Get(raw + "/d").Body);
+            Console.WriteLine("asked to close " + HttpClient.Send(new HttpRequest("GET", raw + "/e").With("Connection", "close")).Body);
+
+            HttpServer server = new HttpServer(c =>
+            {
+                if (c.Request.Path == "/thread")
+                    c.Response.Text("" + Thread.CurrentId);
+                else if (c.Request.Path == "/slow")
+                {
+                    Thread.Sleep(TimeSpan.FromMilliseconds(200));
+                    c.Response.Text("slow");
+                }
+                else if (c.Request.Path == "/away")
+                    c.Response.Redirect("/size", 307);
+                else if (c.Request.Path == "/size")
+                {
+                    u8[] body = c.Request.ReadBytes();
+                    i64 sum = 0;
+                    loop (u8 b in body)
+                        sum += b;
+                    c.Response.Text(body.Length + " " + sum + " " + (c.Request.Headers.TryGet("Content-Length") ?? "chunked"));
+                }
+                else
+                {
+                    StringBuilder all = new StringBuilder();
+                    all.Append(c.Request.Form.Get("name"));
+                    loop (WebFile file in c.Request.Form.Files)
+                        all.Append(" [" + file.Name + " " + file.FileName + " " + file.ContentType + " " + file.Content.Length + "]");
+                    c.Response.Text(all.ToString());
+                }
+            });
+            server.Log = s => Console.WriteLine(s);
+            i32 port = server.Listen("127.0.0.1", 0);
+            server.Start();
+            str near = "http://127.0.0.1:" + port;
+
+            u8[] picture = new u8[100000];
+            HttpForm form = new HttpForm().Add("name", "Ana \"ñ\"\r\n2").AddFile("photo", "a \"b\".png", "image/png", picture).AddFile("empty", "", "text/plain", new u8[0]);
+            Console.WriteLine("form " + HttpClient.Send(new HttpRequest("POST", near + "/form").Form(form)).Body.Replace("\r\n", "|"));
+            Console.WriteLine("chunks " + HttpClient.Send(new HttpRequest("POST", near + "/size").Content("text/plain", new Drip(50000))).Body);
+            MemoryStream known = new MemoryStream();
+            known.Write("skip this".Units());
+            known.Position = 5;
+            Console.WriteLine("known " + HttpClient.Send(new HttpRequest("POST", near + "/size").Content("text/plain", known)).Body);
+            known.Position = 5;
+            Console.WriteLine("sent again " + HttpClient.Send(new HttpRequest("POST", near + "/away").Content("text/plain", known)).Body);
+            Console.WriteLine("not twice " + HttpClient.Send(new HttpRequest("POST", near + "/away").Content("text/plain", new Drip(10))).Status);
+
+            // Many connections with nothing to say take no thread: a few answer them all, and the slow ones do not hold the rest.
+            List<TcpClient> idle = new List<TcpClient>();
+            List<str> threads = new List<str>();
+            loop (i32 turn = 0..2)
+                loop (i32 i = 0..300)
+                {
+                    if (turn == 0)
+                        idle.Add(TcpClient.Connect("127.0.0.1", port));
+                    idle[i].Write("GET /thread HTTP/1.1\r\nHost: x\r\n\r\n");
+                    StreamReader reader = new StreamReader(idle[i].Stream);
+                    i32 length = 0;
+                    loop (reader.ReadLine() is str header && header.Length > 0)
+                        if (header.ToLower().StartsWith("content-length:"))
+                            length = Int32.Parse(header.Substring(15).Trim());
+                    str who = "";
+                    loop (i32 k = 0..length)
+                        who = who + reader.Read();
+                    if (!threads.Contains(who))
+                        threads.Add(who);
+                }
+            Console.WriteLine("few threads " + (threads.Count < 20));
+            i64 since = Environment.TickCount64;
+            List<Task<HttpResponse>> slow = new List<Task<HttpResponse>>();
+            loop (i32 i = 0..4)
+                slow.Add(HttpClient.SendAsync(new HttpRequest("GET", near + "/slow")));
+            i32 good = 0;
+            loop (Task<HttpResponse> one in slow)
+                if (one.Result.Body == "slow")
+                    good++;
+            Console.WriteLine("at once " + good + " " + (Environment.TickCount64 - since < 3000));
+            // Two requests in one go, and half of one.
+            TcpClient pipelined = TcpClient.Connect("127.0.0.1", port);
+            pipelined.Write("GET /slow HTTP/1.1\r\nHost: x\r\n\r\nGET /slow HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            str both = new StreamReader(pipelined.Stream).ReadToEnd();
+            Console.WriteLine("in one go " + (both.Split("HTTP/1.1 200").Count - 1));
+            server.Stop(1000);
+            i32 ended = 0;
+            loop (TcpClient one in idle)
+            {
+                try { if (one.Read(10).Length == 0) ended++; }
+                catch (IOException e) { ended++; }
+            }
+            Console.WriteLine("stopped " + ended);
+        }
+        """;
+
     private static readonly string[] Backends = OperatingSystem.IsWindows() ? ["llvm", "x64"] : ["llvm"];
 
     /// <summary>Builds <paramref name="source"/> with a back end: the program, or null (a failed check).</summary>
@@ -838,6 +1009,30 @@ public sealed class WebPlatformTests : CheckedTest
         {
             if (Build("LongLived", LongLived, backend, diagnostics: true) is { } exe)
                 Same($"{backend}: no class table freed, no object held by a pin", LarvaCommand.Execute(exe, new Dictionary<string, string> { ["LARVA_GC_QUARANTINE"] = "1" }), "pins given back\nvtables 0");
+        }
+    }
+
+    /// <summary>The client keeps its connections, sends forms with files and bodies as they are read; the server's idle connections take no thread.</summary>
+    [Fact]
+    public void Http_connections_are_kept_and_wait_without_a_thread()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("Connections", Connections, backend) is { } exe)
+                Same($"{backend}: connections and bodies", LarvaCommand.Execute(exe), """
+                    kept 1.1 1.2 1.3
+                    closed by the server 2.1 2.2 3.1
+                    asked to close 4.1
+                    form Ana "ñ"|2 [photo a "b".png image/png 100000]
+                    chunks 50000 3874978 chunked
+                    known 4 440 4
+                    sent again 4 440 4
+                    not twice 307
+                    few threads true
+                    at once 4 true
+                    in one go 2
+                    stopped 300
+                    """);
         }
     }
 
