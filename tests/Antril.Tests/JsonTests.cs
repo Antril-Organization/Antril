@@ -325,6 +325,63 @@ public sealed class JsonTests : CheckedTest
         """);
 
     [Fact]
+    public void Enums_alone_and_in_lists_go_to_JSON_and_back() => Prints("enums alone", """
+        import System;
+        import System.Collections;
+        import System.Text;
+        public enum Level : u8 { Low, Mid, High }
+        public enum Serial : u64 { Zero, First = 18446744073709551615 }
+        Main()
+        {
+        	List<Level> levels = new List<Level>(); levels.Add(Level.Low); levels.Add(Level.High);
+        	Console.WriteLine(Json.Serialize(Level.Mid) + " " + Json.Serialize(levels) + " " + Json.Serialize(levels.ToArray()));
+        	Console.WriteLine(Json.Serialize(Level.Mid, 2) + " " + Json.Serialize(levels, 1).Replace("\n", "/") + " " + Json.Serialize(levels.ToArray(), 1).Replace("\n", "/"));
+        	Console.WriteLine(Json.Deserialize<Level>("\"High\"") == Level.High);
+        	List<Level> read = Json.DeserializeList<Level>("[\"Mid\", 2]");
+        	Console.WriteLine(read.Count + " " + (read[0] == Level.Mid) + " " + (read[1] == Level.High));
+        	Console.WriteLine(Json.Deserialize<Serial>("18446744073709551615") == Serial.First);
+        	Console.WriteLine(Json.Serialize(Json.Deserialize<Serial>("18446744073709551614")));
+        	try { Json.Deserialize<Level>("18446744073709551615"); }
+        	catch (FormatException e) { Console.WriteLine(e.Message); }
+        }
+        """, """
+        "Mid" ["Low","High"] ["Low","High"]
+        "Mid" [/ "Low",/ "High"/] [/ "Low",/ "High"/]
+        true
+        2 true true
+        true
+        18446744073709551614
+        the number 18446744073709551615 does not fit in the enum
+        """);
+
+    [Fact]
+    public void The_function_for_enums_is_chosen_beside_others() => Prints("overloads with members", """
+        import System;
+        import System.Collections;
+        public enum Level : u8 { Low, Mid, High }
+        Some<T : enum>(T value, EnumMembers<T> members) : str => "an enum";
+        Some<T>(variadic T[] values) : str => "many";
+        Any<T>(T value) : str => "anything";
+        Any<T : enum, U>(T value, EnumMembers<T> members) : str => "not found";
+        Pair<T : enum, U>(List<T> all, U value, EnumMembers<T> members) : str => "a list";
+        Pair<T, U : enum>(T all, U value, EnumMembers<U> members) : str => "any";
+        Apply<T>(T value, func<T> : T change) : T => change(value);
+        Same<U>(U value) : U => Apply<U>(value, x => x);
+        Main()
+        {
+        	Console.WriteLine(Some(Level.Low) + ", " + Some(Level.Low, Level.Mid) + ", " + Some(1));
+        	Console.WriteLine(Any(Level.High));
+        	Console.WriteLine(Pair(new List<Level>(), Level.High) + ", " + Pair(3, Level.High));
+        	Console.WriteLine(Same(7));
+        }
+        """, """
+        an enum, many, many
+        anything
+        a list, any
+        7
+        """);
+
+    [Fact]
     public void A_function_that_does_not_know_the_members_cannot_give_them()
     {
         var (code, text) = Build("import System;\nShow<T : enum>(T value, EnumMembers<T> members) { }\nBad<T : enum>(T value) => Show(value);\nMain()\n{\n\tShow(3);\n}\n", "--check");

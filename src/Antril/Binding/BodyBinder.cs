@@ -2675,7 +2675,9 @@ namespace Antril.Binding
             }
 
             var ordinary = candidates.Where(c => Fits(c) && c.Parameters.Length == arguments.Length).ToList();
-            var fixedArity = ordinary.Where(c => !c.IsVariadic).ToList();
+            // With those whose `EnumMembers<T>` the call leaves out.
+            var fixedArity = candidates.Where(c => Fits(c) && !c.IsVariadic
+                && (c.Parameters.Length == arguments.Length || c.Parameters.Length == arguments.Length + 1 && MembersOf(c) is not null)).ToList();
             if (fixedArity.Any(c => Takes(c, arguments)))
                 return (fixedArity, arguments);
 
@@ -2867,8 +2869,9 @@ namespace Antril.Binding
                     }
                     H.HirType[] known2 = [.. partial.Select((x, i) => x ?? new H.GenericParamType(H.GenericOwner.Method, i))];
                     var typed = (H.FuncType)func.Substitute([], known2);
-                    // What is not known yet is the called method's own: a type parameter of the method the call is in is a type.
-                    bool Open(H.HirType type) => Enumerable.Range(0, partial.Length).Any(i => partial[i] is null && Binder.MentionsMethodParam(type, i));
+                    // What is not known yet is the called method's own: a type parameter of the method the call is in is a type,
+                    // and the only kind there is when the call writes the type arguments.
+                    bool Open(H.HirType type) => explicitArguments is null && Enumerable.Range(0, partial.Length).Any(i => partial[i] is null && Binder.MentionsMethodParam(type, i));
                     if (func.Parameters.Any(Open) && written.Parameters.Any(p => p.Type is null))
                         continue;
                     bool unknownResult = Open(func.Result);
@@ -2916,7 +2919,7 @@ namespace Antril.Binding
                         if (!IsEnum(methodArguments[c][own]))
                             methodArguments[c] = null!;
                     }
-                    else if (Enumerable.Range(0, applicable.Count).Any(o => enums[o] is { } g && g < methodArguments[c].Length
+                    else if (Enumerable.Range(0, applicable.Count).Any(o => enums[o] is { } g && methodArguments[o] is not null && g < methodArguments[c].Length
                         && applicable[o].Parameters.AsSpan(0, arguments.Length).SequenceEqual(applicable[c].Parameters) && IsEnum(methodArguments[c][g])))
                     {
                         methodArguments[c] = null!;
@@ -3002,7 +3005,7 @@ namespace Antril.Binding
                 }
             }
             // Among generic ones as good, the one whose parameters say more: `F<T>(List<T> x)` over `F<T>(T x)`.
-            if (tie && tied.FindIndex(c => tied.All(o => o == c || MoreSpecific(applicable[c], declared[c], applicable[o], declared[o]))) is var narrowest and >= 0)
+            if (tie && tied.FindIndex(c => tied.All(o => o == c || MoreSpecific(applicable[c], declared[c], applicable[o], declared[o], arguments.Length))) is var narrowest and >= 0)
             {
                 best = tied[narrowest];
                 tie = false;
@@ -5540,14 +5543,11 @@ namespace Antril.Binding
         };
 
         /// <summary>Whether every call <paramref name="a"/> takes fits <paramref name="b"/> too, and not the other way round.</summary>
-        private bool MoreSpecific(MethodSymbol a, H.HirType[] ofA, MethodSymbol b, H.HirType[] ofB)
+        private bool MoreSpecific(MethodSymbol a, H.HirType[] ofA, MethodSymbol b, H.HirType[] ofB, int written)
         {
             if (a.GenericCount == 0 || b.GenericCount == 0)
                 return false;
-            // The `EnumMembers<T>` the call does not write says nothing.
-            int written = Math.Min(a.Parameters.Length, b.Parameters.Length);
-            if (a.Parameters.Length != b.Parameters.Length && (a.Parameters.Length > written + 1 || b.Parameters.Length > written + 1 || MembersOf(a.Parameters.Length > written ? a : b) is null))
-                return false;
+            // Only the parameters the call writes: the `EnumMembers<T>` it leaves out says nothing.
             var (first, second) = (Declared(a, ofA), Declared(b, ofB));
             return Covers(second, first) && !Covers(first, second);
 
