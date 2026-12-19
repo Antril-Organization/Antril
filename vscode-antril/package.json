@@ -46,6 +46,11 @@
         }
       }
     ],
+    "breakpoints": [
+      {
+        "language": "antril"
+      }
+    ],
     "grammars": [
       {
         "language": "antril",

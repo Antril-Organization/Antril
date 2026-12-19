@@ -2316,7 +2316,7 @@ namespace Antril.Binding
                         result = value.Type == NullType ? ErrorType : value.Type;
                     else
                         result = returnType;
-                    body = result == H.HirType.Void ? new H.ExprStmt(value) : new H.ReturnStmt(Convert(value, result, expression.Span));
+                    body = At(result == H.HirType.Void ? new H.ExprStmt(value) : new H.ReturnStmt(Convert(value, result, expression.Span)), expression.Span);
                 }
                 else
                 {
