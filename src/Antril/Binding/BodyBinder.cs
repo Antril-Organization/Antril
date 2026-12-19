@@ -1277,6 +1277,9 @@ namespace Antril.Binding
                 }
                 case LambdaExpr lambda when QuotedFunction(expected) is { } quotedFunction:
                     return Quote(lambda, Lambda(lambda, quotedFunction, null), (H.NamedType)expected!);
+                // Where a function may be missing (`func<i32>?`) goes what goes where one must be.
+                case LambdaExpr or NameExpr or MemberExpr when expected is H.NullableType { Inner: H.FuncType present } && (expression is LambdaExpr || IsMethodGroup(expression)):
+                    return Expression(expression, present);
                 case LambdaExpr lambda:
                     return Lambda(lambda, expected as H.FuncType, null);
                 case NameExpr name when expected is H.NativeFuncType native && IsMethodGroup(name):
