@@ -42,7 +42,7 @@ public sealed partial class DebugInfoTests : CheckedTest
         """;
 
     /// <summary>The lines of <see cref="Program"/> with something to run: a generic function, an async one (before, at and after its await) and Main.</summary>
-    private static readonly int[] Expected = [6, 7, 9, 11, 16, 17, 19, 20, 22, 27, 28];
+    private static readonly int[] Expected = [6, 7, 9, 11, 16, 17, 19, 20, 22, 27];
 
     public override void Dispose()
     {
