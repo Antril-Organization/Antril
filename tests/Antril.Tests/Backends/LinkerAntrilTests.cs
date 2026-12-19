@@ -624,6 +624,8 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             {
                 public interface IGreeter { Greet(str who) : str; }
 
+                public enum Mood : u8 { Calm, Loud }
+
                 public class Part
                 {
                     public:
@@ -679,6 +681,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                             return parts;
                         }
                         static TextType() : Type => typeof(str);
+                        static Moods() : any => new List<Mood>();
                 }
             }
             """;
@@ -732,6 +735,8 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
                     }
                     Console.WriteLine(total);
                     Console.WriteLine(tools.GetMethod("TextType")?.Invoke(null, []) == typeof(str));
+                    if (tools.GetMethod("Moods")?.Invoke(null, []) is any moods)
+                        Console.WriteLine((moods is List<Mood>) + " " + (moods is List<u8>));
                 }
                 try { Assembly.Load(folder + "/other/bin/Other.dll"); }
                 catch (AssemblyLoadException e) { Console.WriteLine(e.Message.Contains("another runtime")); }
@@ -741,7 +746,7 @@ public sealed unsafe class LinkerAntrilTests : CheckedTest
             }
             """);
         File.WriteAllText(Path.Combine(root, "host", "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Host,\n   type: exe\n\nchunk DEPS:\n   assembly: ../Contract.dll\n");
-        string[] expected = ["Hello 3 4 true", "Greets in Spanish.", "hola ana", "42", "true", "5", "Adds two numbers.", "caught angry: no", "2", "1100000", "true", "true", "true"];
+        string[] expected = ["Hello 3 4 true", "Greets in Spanish.", "hola ana", "42", "true", "5", "Adds two numbers.", "caught angry: no", "2", "1100000", "true", "true false", "true", "true"];
         // -O0: this plugin is only built to be refused. With `gc: refcount`, LLVM's optimizing passes take minutes on
         // System.Core (447 s at -O3 against 12 s at -O0 on 2026-12-16; the roadmap's R19), which was 9 of this test's 11 minutes.
         var (otherCode, otherText) = Larva("build", "-O0", Path.Combine(root, "other", "project.queen"));
