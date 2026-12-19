@@ -286,6 +286,45 @@ public sealed class JsonTests : CheckedTest
         """);
 
     [Fact]
+    public void The_number_of_an_enums_value_is_read_whatever_its_integer() => Prints("numbers of enums", """
+        import System;
+        public enum Tiny : i8 { Min = -128, Low = -1, Max = 127 }
+        public enum Byte : u8 { Zero, Max = 255 }
+        public enum Long : i64 { Min = -9223372036854775808, Ten = 10 }
+        public enum Big : u64 { Zero, Max = 18446744073709551615 }
+        public enum Huge : u128 { Zero, Max = 340282366920938463463374607431768211455 }
+        public enum Plain { Less = -5, More = 1000000 }
+        Show<T : enum>(str what, i64 number, EnumMembers<T> members)
+        {
+        	str line = what;
+        	loop (i32 i = 0..members.Count)
+        		line = line + " " + members.NumberOf(members.ValueAt(i));
+        	T? made = members.OfNumber(number);
+        	Console.WriteLine(line + " / " + number + " " + (made is T value ? members.NumberOf(value) : "no"));
+        }
+        Main()
+        {
+        	Show<Tiny>("i8", -128);
+        	Show<Tiny>("i8", 128);
+        	Show<Byte>("u8", -1);
+        	Show<Byte>("u8", 200);
+        	Show<Long>("i64", -10);
+        	Show<Big>("u64", -1);
+        	Show<Huge>("u128", 7);
+        	Show<Plain>("i32", 2147483648);
+        }
+        """, """
+        i8 -128 -1 127 / -128 -128
+        i8 -128 -1 127 / 128 no
+        u8 0 255 / -1 no
+        u8 0 255 / 200 200
+        i64 -9223372036854775808 10 / -10 -10
+        u64 0 18446744073709551615 / -1 no
+        u128 0 340282366920938463463374607431768211455 / 7 7
+        i32 -5 1000000 / 2147483648 no
+        """);
+
+    [Fact]
     public void A_function_that_does_not_know_the_members_cannot_give_them()
     {
         var (code, text) = Build("import System;\nShow<T : enum>(T value, EnumMembers<T> members) { }\nBad<T : enum>(T value) => Show(value);\nMain()\n{\n\tShow(3);\n}\n", "--check");

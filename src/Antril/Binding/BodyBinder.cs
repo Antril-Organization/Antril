@@ -2756,7 +2756,7 @@ namespace Antril.Binding
                 return new H.DefaultExpr(members);
             }
             if (type is not H.NamedType || binder.SymbolOf(type) is not { IsEnum: true } symbol || binder.SymbolOf(members) is not { } made
-                || made.Constructors.FirstOrDefault(c => c.Parameters.Length == 4) is not { } constructor || binder.StringType is not { } text)
+                || made.Constructors.FirstOrDefault(c => c.Parameters.Length == 5) is not { } constructor || binder.StringType is not { } text)
                 return new H.DefaultExpr(members); // the constraint's error says why
             var fields = symbol.Definition.Fields.Where(f => f.Value is H.EnumConstant).Select(f => (f.Name, Value: (H.EnumConstant)f.Value!)).ToList();
             H.Expr Texts(IEnumerable<string> texts) => new H.ArrayLiteralExpr(text, [.. texts.Select(t => new H.LiteralExpr(new H.StringConstant(t), text))], new H.ArrayType(text));
@@ -2766,6 +2766,7 @@ namespace Antril.Binding
                 Texts(fields.Select(f => f.Value.Text ?? f.Name)),
                 new H.ArrayLiteralExpr(type, [.. fields.Select(f => new H.LiteralExpr(f.Value, type))], new H.ArrayType(type)),
                 new H.LiteralExpr(new H.BoolConstant(symbol.Definition.Kind == H.TypeKind.Bitflags), H.HirType.Bool),
+                new H.LiteralExpr(new H.BoolConstant(symbol.Definition.Underlying is null || symbol.Definition.Underlying is H.PrimitiveType p && p.Kind.IsSigned()), H.HirType.Bool),
             ], [], members);
         }
 
