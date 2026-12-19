@@ -2731,6 +2731,44 @@ namespace Antril.Binding
             return found;
         }
 
+        /// <summary>
+        /// The method's type parameter whose enum's members it takes last (<c>F&lt;T : enum&gt;(…, EnumMembers&lt;T&gt; members)</c>),
+        /// or null: a call that leaves that argument out is given it.
+        /// </summary>
+        private int? MembersOf(MethodSymbol method) =>
+            method.Parameters is [.., H.NamedType { Arguments: [H.GenericParamType { Owner: H.GenericOwner.Method } of] } last]
+                && binder.SymbolOf(last) is { FullName: EnumMembersName } ? of.Index : null;
+
+        private const string EnumMembersName = "System.EnumMembers";
+
+        private bool IsEnum(H.HirType type) => Meets(type, H.ConstraintKinds.Enum, []);
+
+        /// <summary>The members of an enum as an <c>EnumMembers</c>: written out for an enum, the caller's own for its type parameter.</summary>
+        private H.Expr EnumMembers(H.HirType type, H.HirType members, TextSpan span)
+        {
+            if (type is H.GenericParamType)
+            {
+                int own = Array.FindIndex(method.Parameters, p => Same(p, members));
+                if (own >= 0)
+                    return Expression(new NameExpr(method.ParameterNames[own], [], span), members);
+                if (IsEnum(type))
+                    Error("AN2155", $"the members of `{Show(type)}` are not known here: take them as the last parameter (`{Show(members)} members`)", span);
+                return new H.DefaultExpr(members);
+            }
+            if (type is not H.NamedType || binder.SymbolOf(type) is not { IsEnum: true } symbol || binder.SymbolOf(members) is not { } made
+                || made.Constructors.FirstOrDefault(c => c.Parameters.Length == 4) is not { } constructor || binder.StringType is not { } text)
+                return new H.DefaultExpr(members); // the constraint's error says why
+            var fields = symbol.Definition.Fields.Where(f => f.Value is H.EnumConstant).Select(f => (f.Name, Value: (H.EnumConstant)f.Value!)).ToList();
+            H.Expr Texts(IEnumerable<string> texts) => new H.ArrayLiteralExpr(text, [.. texts.Select(t => new H.LiteralExpr(new H.StringConstant(t), text))], new H.ArrayType(text));
+            return new H.NewExpr(constructor.Token,
+            [
+                Texts(fields.Select(f => f.Name)),
+                Texts(fields.Select(f => f.Value.Text ?? f.Name)),
+                new H.ArrayLiteralExpr(type, [.. fields.Select(f => new H.LiteralExpr(f.Value, type))], new H.ArrayType(type)),
+                new H.LiteralExpr(new H.BoolConstant(symbol.Definition.Kind == H.TypeKind.Bitflags), H.HirType.Bool),
+            ], [], members);
+        }
+
         private Chosen? ResolveCall(IReadOnlyList<MethodSymbol> candidates, Expr[] arguments, TextSpan span, string what,
             Func<MethodSymbol, H.HirType[]> declaring, H.HirType[]? explicitArguments = null, bool allowPacking = true)
         {
@@ -2742,7 +2780,8 @@ namespace Antril.Binding
             var applicable = new List<MethodSymbol>(candidates.Count);
             foreach (var candidate in candidates)
             {
-                if (candidate.Parameters.Length == arguments.Length && (explicitArguments is null || explicitArguments.Length == candidate.GenericCount))
+                if ((candidate.Parameters.Length == arguments.Length || candidate.Parameters.Length == arguments.Length + 1 && MembersOf(candidate) is not null)
+                    && (explicitArguments is null || explicitArguments.Length == candidate.GenericCount))
                     applicable.Add(candidate);
             }
             if (applicable.Count == 0)
@@ -2827,9 +2866,11 @@ namespace Antril.Binding
                     }
                     H.HirType[] known2 = [.. partial.Select((x, i) => x ?? new H.GenericParamType(H.GenericOwner.Method, i))];
                     var typed = (H.FuncType)func.Substitute([], known2);
-                    if (typed.Parameters.Any(HasMethodParameter) && written.Parameters.Any(p => p.Type is null))
+                    // What is not known yet is the called method's own: a type parameter of the method the call is in is a type.
+                    bool Open(H.HirType type) => Enumerable.Range(0, partial.Length).Any(i => partial[i] is null && Binder.MentionsMethodParam(type, i));
+                    if (func.Parameters.Any(Open) && written.Parameters.Any(p => p.Type is null))
                         continue;
-                    bool unknownResult = HasMethodParameter(typed.Result);
+                    bool unknownResult = Open(func.Result);
                     made = Lambda(written, new H.FuncType(typed.Parameters, unknownResult ? H.HirType.Void : typed.Result), unknownResult);
                     // A quoted parameter (`const func<T> : R`): the function with its tree and captures.
                     if (lambda is not null && made is H.LambdaExpr { Type: H.FuncType madeType } && QuotedFunction(parameterTypes[c][a]) is not null && QuotedType(madeType) is { } quotedType)
@@ -2860,6 +2901,26 @@ namespace Antril.Binding
                 }
                 methodArguments[c] = [.. inferred.Select(i => i!)];
                 parameterTypes[c] = [.. parameterTypes[c].Select(p => p.Substitute([], methodArguments[c]))];
+            }
+            // Beside a function for anything, one that takes an `EnumMembers<T>` is for the enums, and only for them.
+            if (applicable.Count > 1)
+            {
+                var enums = applicable.Select(m => m.Parameters.Length > arguments.Length ? MembersOf(m) : null).ToArray();
+                for (int c = 0; c < applicable.Count; c++)
+                {
+                    if (methodArguments[c] is null)
+                        continue;
+                    if (enums[c] is { } own)
+                    {
+                        if (!IsEnum(methodArguments[c][own]))
+                            methodArguments[c] = null!;
+                    }
+                    else if (Enumerable.Range(0, applicable.Count).Any(o => enums[o] is { } g && g < methodArguments[c].Length
+                        && applicable[o].Parameters.AsSpan(0, arguments.Length).SequenceEqual(applicable[c].Parameters) && IsEnum(methodArguments[c][g])))
+                    {
+                        methodArguments[c] = null!;
+                    }
+                }
             }
             // A lambda whose result was found from its body (`SelectMany(l => l)` gives a List) where the parameter, now
             // known, wants another type it converts to (an IIterable): typed again against it, its result converted.
@@ -2980,6 +3041,8 @@ namespace Antril.Binding
             var converted = new H.Expr[bound.Length];
             for (int a = 0; a < bound.Length; a++)
                 converted[a] = Convert(bound[a], parameterTypes[best][a], arguments[a].Span);
+            if (chosen.Parameters.Length > bound.Length)
+                converted = [.. converted, EnumMembers(methodArguments[best][MembersOf(chosen)!.Value], parameterTypes[best][^1], span)];
             return new Chosen(chosen, converted, [.. declared[best], .. methodArguments[best]], chosen.Result.Substitute(declared[best], methodArguments[best]));
 
             // The overloads that take that many arguments, each with the first argument it does not take (at most five).
@@ -5476,19 +5539,23 @@ namespace Antril.Binding
         };
 
         /// <summary>Whether every call <paramref name="a"/> takes fits <paramref name="b"/> too, and not the other way round.</summary>
-        private static bool MoreSpecific(MethodSymbol a, H.HirType[] ofA, MethodSymbol b, H.HirType[] ofB)
+        private bool MoreSpecific(MethodSymbol a, H.HirType[] ofA, MethodSymbol b, H.HirType[] ofB)
         {
-            if (a.GenericCount == 0 || b.GenericCount == 0 || a.Parameters.Length != b.Parameters.Length)
+            if (a.GenericCount == 0 || b.GenericCount == 0)
+                return false;
+            // The `EnumMembers<T>` the call does not write says nothing.
+            int written = Math.Min(a.Parameters.Length, b.Parameters.Length);
+            if (a.Parameters.Length != b.Parameters.Length && (a.Parameters.Length > written + 1 || b.Parameters.Length > written + 1 || MembersOf(a.Parameters.Length > written ? a : b) is null))
                 return false;
             var (first, second) = (Declared(a, ofA), Declared(b, ofB));
             return Covers(second, first) && !Covers(first, second);
 
             // The parameters with what the declaring type's parameters are here. The type parameters of the method the call is
             // in are numbered apart: they stand for themselves, unlike those of the two compared.
-            static H.HirType[] Declared(MethodSymbol method, H.HirType[] arguments)
+            H.HirType[] Declared(MethodSymbol method, H.HirType[] arguments)
             {
                 var outer = arguments.Select(t => t.Substitute([], [.. Enumerable.Range(OuterParameters, 64).Select(i => new H.GenericParamType(H.GenericOwner.Method, i))])).ToArray();
-                return [.. method.Parameters.Select(p => p.Substitute(outer, null))];
+                return [.. method.Parameters.Take(written).Select(p => p.Substitute(outer, null))];
             }
         }
 

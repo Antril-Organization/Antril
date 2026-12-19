@@ -190,4 +190,140 @@ public sealed class JsonTests : CheckedTest
         var (code, text) = Build("import System.Text;\nclass Plain { }\nclass Holds : IJson<Holds> { public: Plain P = new Plain(); }\nMain() { }\n", "--check");
         Check("a type that is no IJson", code == 1 && text.Contains("json.ant(3,") && text.Contains("the field `P`: `Plain` does not implement") && !text.Contains("JsonTypes.ant"), text);
     }
+
+    [Fact]
+    public void Enums_and_collections_inside_collections_go_to_JSON_and_back() => Prints("enums and nested collections", """
+        import System;
+        import System.Collections;
+        import System.Text;
+
+        public enum Level : u8 { Low = 1, Mid, High = 200 }
+        public enum Word : str { Hello = "hola", World }
+        public enum Signed : i64 { Less = -5, More = 5 }
+        public bitflag enum Access { Read, Write, Run }
+
+        class Sheet : IJson<Sheet>
+        {
+        	public:
+        		Level Lvl = Level.Low;
+        		Word Wrd = Word.World;
+        		Signed Sign = Signed.More;
+        		Access Acc = Access.Read;
+        		Level? Maybe = null;
+        		List<Level> Levels = new List<Level>();
+        		Dictionary<str, Level> ByName = new Dictionary<str, Level>();
+        		List<List<i32>> Rows = new List<List<i32>>();
+        		f64[][] Grid = [];
+        		Dictionary<str, List<str>> Tags = new Dictionary<str, List<str>>();
+        		List<i32?> Holes = new List<i32?>();
+        		List<str>? Names = null;
+        		List<List<Level>> Deep = new List<List<Level>>();
+        }
+
+        Try(str text)
+        {
+        	try { Console.WriteLine(Json.Serialize(Json.Deserialize<Sheet>(text))); }
+        	catch (FormatException e) { Console.WriteLine("! " + e.Message); }
+        }
+
+        Main()
+        {
+        	str all = "{\"Lvl\":\"High\",\"Wrd\":\"hola\",\"Sign\":\"Less\",\"Acc\":\"Read | Run\",\"Maybe\":\"Mid\",\"Levels\":[\"Low\",\"Mid\"],\"ByName\":{\"a\":\"High\"},\"Rows\":[[1,2],[],[3]],\"Grid\":[[0.5,1.5],[2.5]],\"Tags\":{\"x\":[\"p\",\"q\"]},\"Holes\":[1,null,3],\"Names\":[\"n\"],\"Deep\":[[\"Low\"],[\"High\",\"Mid\"]]}";
+        	str back = Json.Serialize(Json.Deserialize<Sheet>(all));
+        	Console.WriteLine(back == all);
+        	Console.WriteLine(back);
+        	Console.WriteLine(Json.Serialize(new Sheet()));
+        	Try("{\"Lvl\":2,\"Sign\":-5,\"Acc\":3}");
+        	Try("{\"Lvl\":77,\"Sign\":-6}");
+        	Try("{\"Lvl\":300}");
+        	Try("{\"Lvl\":\"low\"}");
+        	Try("{\"Levels\":[\"Low\",true]}");
+        	Try("{\"Rows\":[[1,2],[3,\"x\"]]}");
+        	Try("{\"Deep\":[[\"Low\"],[\"High\",\"No\"]]}");
+        	Try("{\"Tags\":{\"a.b\":[1]}}");
+        }
+        """, """
+        true
+        {"Lvl":"High","Wrd":"hola","Sign":"Less","Acc":"Read | Run","Maybe":"Mid","Levels":["Low","Mid"],"ByName":{"a":"High"},"Rows":[[1,2],[],[3]],"Grid":[[0.5,1.5],[2.5]],"Tags":{"x":["p","q"]},"Holes":[1,null,3],"Names":["n"],"Deep":[["Low"],["High","Mid"]]}
+        {"Lvl":"Low","Wrd":"World","Sign":"More","Acc":"Read","Maybe":null,"Levels":[],"ByName":{},"Rows":[],"Grid":[],"Tags":{},"Holes":[],"Names":null,"Deep":[]}
+        {"Lvl":"Mid","Wrd":"World","Sign":"Less","Acc":"Read | Write","Maybe":null,"Levels":[],"ByName":{},"Rows":[],"Grid":[],"Tags":{},"Holes":[],"Names":null,"Deep":[]}
+        {"Lvl":77,"Wrd":"World","Sign":-6,"Acc":"Read","Maybe":null,"Levels":[],"ByName":{},"Rows":[],"Grid":[],"Tags":{},"Holes":[],"Names":null,"Deep":[]}
+        ! Lvl: the number 300 does not fit in the enum
+        ! Lvl: "low" is none of Low, Mid, High
+        ! Levels[1]: the JSON value is not a string
+        ! Rows[1][1]: the JSON value is not a number
+        ! Deep[1][1]: "No" is none of Low, Mid, High
+        ! Tags["a.b"][0]: the JSON value is not a string
+        """);
+
+    [Fact]
+    public void A_function_for_any_enum_is_given_its_members() => Prints("members of an enum", """
+        import System;
+        public enum Level : u8 { Low = 1, Mid, High = 200 }
+        public bitflag enum Access { Read, Write, Run, All = 7 }
+        Show<T : enum>(T value, EnumMembers<T> members) => Console.WriteLine((members.TextOf(value) ?? "?") + " of " + members.Count);
+        Twice<T : enum>(T value, EnumMembers<T> members)
+        {
+        	Show(value);
+        	func<T> : void f = x => Show(x);
+        	f(value);
+        }
+        Main()
+        {
+        	Show(Level.High);
+        	Show(Access.Read | Access.Run);
+        	Show(Access.All);
+        	Show((Access)9);
+        	Twice(Level.Mid);
+        }
+        """, """
+        High of 3
+        Read | Run of 4
+        All of 4
+        ? of 4
+        Mid of 3
+        Mid of 3
+        """);
+
+    [Fact]
+    public void A_function_that_does_not_know_the_members_cannot_give_them()
+    {
+        var (code, text) = Build("import System;\nShow<T : enum>(T value, EnumMembers<T> members) { }\nBad<T : enum>(T value) => Show(value);\nMain()\n{\n\tShow(3);\n}\n", "--check");
+        Check("no members to give", code == 1 && text.Contains("json.ant(3,27): error AN2155") && text.Contains("json.ant(6,2): error AN2102"), text);
+    }
+
+    /// <summary>The called function's T and the caller's are two: `x` takes its type from the caller's.</summary>
+    [Fact]
+    public void A_lambda_in_a_generic_function_takes_its_type_from_the_callers_parameter() => Prints("lambda in a generic function", """
+        import System;
+        import System.Collections;
+
+        Map<T, R>(List<T> values, func<T> : R f) : List<R>
+        {
+        	List<R> made = new List<R>();
+        	loop (T x in values)
+        		made.Add(f(x));
+        	return made;
+        }
+
+        Firsts<T>(List<List<T>> rows) : List<T> => Map(rows, row => row[0]);
+
+        Wrap<A, T>(List<T> values, A other) : List<List<T>> => Map(values, x => Alone(x));
+
+        Alone<T>(T x) : List<T>
+        {
+        	List<T> made = new List<T>();
+        	made.Add(x);
+        	return made;
+        }
+
+        Main()
+        {
+        	List<List<i32>> rows = Wrap(Alone(3), "a");
+        	loop (i32 x in Firsts(rows))
+        		Console.WriteLine(x);
+        }
+        """, """
+        3
+        """);
 }
