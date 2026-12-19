@@ -76,10 +76,34 @@ public sealed partial class DebugInfoTests : CheckedTest
         string exe = Path.Combine(root, Platform.Exe("Lines"));
         var (code, text) = LarvaCommand.RunAsGiven(null, root, "build", "--release", "-o", exe, "Lines.ant");
         Check("built", code == 0, text);
+        if (OperatingSystem.IsLinux())
+        {
+            var lines = FromDwarf(exe);
+            Check("no source lines in it", lines.Count == 0, string.Join(" ", lines.Order()));
+        }
         Check("nothing next to it", !File.Exists(Path.ChangeExtension(exe, ".pdb")) && !Directory.Exists(exe + ".dSYM"), string.Join(" ", Directory.GetFileSystemEntries(root)));
     }
 
     // ── Linux and macOS: what the system's tool prints ──
+
+    /// <summary>The same project optimized and not, one after the other: each build is its own, with its debug information or without any.</summary>
+    [Fact]
+    public void A_project_built_to_be_tried_and_optimized_in_turns()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "Lines.ant"), Program);
+        File.WriteAllText(Path.Combine(root, "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Lines,\n   type: exe\n\nchunk BUILD:\n   backend: llvm,\n   optimization: 0\n");
+        string exe = Path.Combine(root, "bin", Platform.Exe("Lines"));
+        bool Kept() => OperatingSystem.IsWindows() ? File.Exists(Path.ChangeExtension(exe, ".pdb")) : OperatingSystem.IsMacOS() ? Directory.Exists(exe + ".dSYM") : FromDwarf(exe).Count > 0;
+        foreach (bool release in (bool[])[false, true, false])
+        {
+            var (code, text) = LarvaCommand.RunAsGiven(null, root, release ? ["build", "--release"] : ["build"]);
+            Check($"release {release}: built, not taken for the other", code == 0 && !text.Contains("unchanged"), text);
+            Check($"release {release}: debug information", Kept() != release);
+            (code, text) = LarvaCommand.RunAsGiven(null, root, release ? ["build", "--release"] : ["build"]);
+            Check($"release {release}: the same again has nothing to do", code == 0 && text.Contains("unchanged"), text);
+        }
+    }
 
     private static HashSet<int> FromDwarf(string exe)
     {
@@ -93,6 +117,8 @@ public sealed partial class DebugInfoTests : CheckedTest
         var errors = process.StandardError.ReadToEndAsync();
         string output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"{tool} ended with {process.ExitCode}\n{errors.Result}");
         var lines = new HashSet<int>();
         if (!OperatingSystem.IsMacOS())
         {
