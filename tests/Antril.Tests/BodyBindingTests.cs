@@ -47,6 +47,24 @@ public sealed class BodyBindingTests : CheckedTest
         }
         """, "true\n10\n1\n2\n0\n42\n");
 
+    /// <summary>A field or property that holds a function is called before a function outside the type with its name, as a method is.</summary>
+    [Fact]
+    public void A_type_s_own_function_values_come_before_functions_outside_it() => Prints("own function values", """
+        Make() : i32 => 1;
+        Twice(i32 n) : i32 => n + n;
+        Size() : i32 => 3;
+        class Maker
+        {
+            func<i32> : i32 Make;
+            i32 Size = 7;
+            func<i32> : i32 Twice { get => n => n * 20; }
+            public:
+                new() { Make = n => n * 10; }
+                Run() : str => Make(4) + " " + Twice(2) + " " + Size();
+        }
+        Main() { Console.WriteLine(new Maker().Run() + " " + Make() + " " + Twice(2)); }
+        """, "40 40 3 1 4\n");
+
     [Fact]
     public void Variadic_calls_expand_an_array_or_null_when_it_is_only_applicable_as_an_element() =>
         Prints("whole array or one element", """

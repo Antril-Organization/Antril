@@ -44,6 +44,22 @@ public sealed class DecompilerRoundTripTests : CheckedTest
     }
 
     [Fact]
+    public void A_null_pointer_is_written_null() => RoundTrip("null pointers", """
+        public class Holder
+        {
+            void* kept = null;
+            public:
+                Empty() : bool
+                {
+                    u8* none = null;
+                    unsafe { return none == null && kept == null && Which((i32*)null) == 2; }
+                }
+                static Which(u8* at) : i32 => 1;
+                static Which(i32* at) : i32 => 2;
+        }
+        """, ["Holder"], "u8* none = null;", "Which((i32*)null)");
+
+    [Fact]
     public void Overload_arguments_and_declared_shift_grouping_survive_printing()
     {
         RoundTrip("overload and shifts", """

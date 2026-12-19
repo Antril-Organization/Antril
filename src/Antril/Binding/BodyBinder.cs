@@ -2127,7 +2127,9 @@ namespace Antril.Binding
             if (NameOf(call) is { } nameOf)
                 return nameOf;
             // A function value called: a local, a parameter, a field or property holding one, or any expression of a func type.
+            // (The type's own one before a function outside it with its name, as its methods are.)
             if (call.Target is NameExpr { TypeArguments.Length: 0 } local && (LookupLocal(local.Name) is not null || parameters.ContainsKey(local.Name)
+                || owner.FindMethods(local.Name).Count == 0 && (owner.FindField(local.Name)?.Type ?? owner.FindProperty(local.Name)?.Type) is H.FuncType or H.NativeFuncType
                 || owner.FindMethods(local.Name).Count == 0 && ModuleFunctions(local.Name).Count == 0 && (owner.FindField(local.Name) is not null || owner.FindProperty(local.Name) is not null || ModuleField(local.Name) is not null))
                 || call.Target is not (NameExpr or MemberExpr))
             {
