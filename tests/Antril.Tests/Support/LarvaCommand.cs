@@ -53,9 +53,11 @@ internal static class LarvaCommand
     public static string Execute(string exe) => Execute(exe, null);
 
     /// <summary>The same, with <paramref name="environment"/> on top of the process's, in the program's folder.</summary>
-    public static string Execute(string exe, IReadOnlyDictionary<string, string>? environment)
+    public static string Execute(string exe, IReadOnlyDictionary<string, string>? environment, params string[] arguments)
     {
         var start = new ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        foreach (string argument in arguments)
+            start.ArgumentList.Add(argument);
         if (environment is not null)
         {
             start.WorkingDirectory = Path.GetDirectoryName(exe)!;
@@ -69,6 +71,7 @@ internal static class LarvaCommand
         {
             process.Kill(entireProcessTree: true);
             process.WaitForExit();
+            return output.Result + "\n[killed: it had not ended after 30 s]";
         }
         return output.Result;
     }
