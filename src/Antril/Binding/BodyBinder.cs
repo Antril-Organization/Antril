@@ -5614,6 +5614,9 @@ namespace Antril.Binding
         {
             if (IsError(type))
                 return new H.BoolConstant(false);
+            // A `Kind?` against one of Kind's members, as an `i32?` against a number.
+            if (type is H.NullableType { Inner: var inner } && binder.SymbolOf(inner) is { IsEnum: true } && expression is not NullLiteral)
+                type = inner;
             var within = binder.SymbolOf(type) is { IsEnum: true } e ? e : null;
             int before = bag.Count;
             if (binder.Constant(expression, type, scope, bag, within) is { } constant)
