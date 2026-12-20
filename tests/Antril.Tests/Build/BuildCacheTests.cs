@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Larva.Testing;
 
 namespace Antril.Tests;
@@ -83,7 +84,11 @@ public sealed class BuildCacheTests : CheckedTest
             class Square : Shape { f64 side; public: new(f64 side) { this.side = side; } override Area() : f64 => side * side; }
             class Note : IJson<Note> { public: str Title; i32 Stars; new() { Title = ""; } }
 
+            static class Kept { public: static i32 α = 1; static i32 β = 2; }
+
             Twice(i32 n) : i32 => n * 2;
+            Alpha(i32 n) { Kept.α += n; }
+            Beta(i32 n) { Kept.β += n; }
 
             Main(str[] args)
             {
@@ -97,6 +102,10 @@ public sealed class BuildCacheTests : CheckedTest
                 try { Int32.Parse("x"); }
                 catch (FormatException e) { Console.WriteLine("caught"); }
                 any kept = note;
+                Alpha(note.Stars);
+                Beta(note.Stars * 10);
+                if (Kept.α != 5 || Kept.β != 42)
+                    Console.WriteLine("mixed up");
                 Console.WriteLine(seen["one"] + " " + note.Title + " " + Twice(note.Stars) + " " + shape.Area() + " " + (kept is Note) + " " + (kept is Shape));
             }
 
@@ -114,15 +123,17 @@ public sealed class BuildCacheTests : CheckedTest
         foreach (string level in (string[])["-O2", "-O0"])
         {
             string data = Path.Combine(root, "data" + level), clean = Path.Combine(root, "clean" + level);
+            int made = -1;
             Dictionary<string, byte[]> Build(string what, string folder, string text, string prints)
             {
                 File.WriteAllText(source, text);
-                var (code, said) = LarvaCommand.RunAsGiven(new Dictionary<string, string> { ["LARVA_DATA"] = folder }, root, "build", "--backend", "llvm", level);
+                var (code, said) = LarvaCommand.RunAsGiven(new Dictionary<string, string> { ["LARVA_DATA"] = folder }, root, "build", "--backend", "llvm", level, "--timings");
                 Check($"{level}, {what}: builds", code == 0, said);
+                made = Regex.Match(said, @"(\d+) of \d+ objects made") is { Success: true } count ? int.Parse(count.Groups[1].Value) : -1;
                 if (code != 0)
                     return [];
                 string shown = LarvaCommand.Execute(Exe).Trim();
-                Check($"{level}, {what}: the program", shown.EndsWith(prints, StringComparison.Ordinal), shown);
+                Check($"{level}, {what}: the program", shown.EndsWith(prints, StringComparison.Ordinal) && !shown.Contains("mixed up"), shown);
                 return Directory.EnumerateFiles(Path.Combine(folder, "cache", "builds"), "*", SearchOption.AllDirectories)
                     .Where(f => Path.GetFileName(Path.GetDirectoryName(f)) == "objects").ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
             }
@@ -131,6 +142,7 @@ public sealed class BuildCacheTests : CheckedTest
             foreach (var (what, text, prints) in level == "-O2" ? changes : changes[..4])
             {
                 var after = Build(what, data, text, prints);
+                int madeAgain = made;
                 // Only what is kept of builds goes: the compiled System.Core and runtime are not made here.
                 string builds = Path.Combine(clean, "cache", "builds");
                 if (!Directory.Exists(clean))
@@ -146,22 +158,33 @@ public sealed class BuildCacheTests : CheckedTest
                 var whole = Build(what + ", from nothing", clean, text, prints);
                 Check($"{level}, {what}: the objects of a build from nothing", whole.All(o => after.TryGetValue(o.Key, out var same) && same.AsSpan().SequenceEqual(o.Value)),
                     $"{whole.Count(o => !after.ContainsKey(o.Key))} of {whole.Count} are not there");
-                int made = whole.Count(o => !before.ContainsKey(o.Key));
-                Check($"{level}, {what}: only what changed is made", what == "what it was" ? made == 0 : made > 0 && made < whole.Count, $"{made} of {whole.Count}");
+                int changed = whole.Count(o => !before.ContainsKey(o.Key));
+                Check($"{level}, {what}: only what changed is made", madeAgain == changed && (what == "what it was" ? changed == 0 : changed > 0 && changed < whole.Count),
+                    $"{madeAgain} made, {changed} changed of {whole.Count}");
                 before = after;
             }
             string[] runtimes = Directory.GetFiles(Path.Combine(data, "toolchain"), "larva_rt-*");
             Check($"{level}: the runtime is compiled once", runtimes.Length == 1, string.Join(", ", runtimes.Select(Path.GetFileName)));
 
             // An object that is not what was written (a full disk, another program) is not linked: it is made again.
+            int damaged = 0;
             foreach (string kept in Directory.EnumerateFiles(Path.Combine(data, "cache", "builds"), "*", SearchOption.AllDirectories)
                 .Where(f => Path.GetFileName(Path.GetDirectoryName(f)) == "objects").ToList())
             {
                 byte[] bytes = File.ReadAllBytes(kept);
-                bytes[bytes.Length / 2] ^= 0xFF;
+                if (damaged++ % 2 == 0)
+                    bytes[bytes.Length / 2] ^= 0xFF;
+                else
+                    (bytes[0], bytes[1], bytes[2], bytes[3]) = (0xFF, 0xFF, 0xFF, 0x7F); // its length
                 File.WriteAllBytes(kept, bytes);
             }
-            Build("with damaged objects", data, Program.Replace("n * 2", "n * 4"), "2 hi 16 9 true false");
+            string other = Program.Replace("n * 2", "n * 4");
+            var mended = Build("with damaged objects", data, other, "2 hi 16 9 true false");
+            int madeOfDamaged = made;
+            Directory.Delete(Path.Combine(clean, "cache", "builds"), true);
+            var sound = Build("the same from nothing", clean, other, "2 hi 16 9 true false");
+            Check($"{level}: every damaged object is made again", madeOfDamaged == sound.Count && sound.All(o => mended.TryGetValue(o.Key, out var same) && same.AsSpan().SequenceEqual(o.Value)),
+                $"{madeOfDamaged} made of {sound.Count}");
         }
     }
 }
