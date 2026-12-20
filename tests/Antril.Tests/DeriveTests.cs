@@ -289,4 +289,114 @@ public sealed class DeriveTests : CheckedTest
             Check($"{what}: {(code.Length == 0 ? "no error" : code)}", code.Length == 0 ? codes.Count == 0 : codes.Contains(code), string.Join("; ", result.Diagnostics.Take(4)));
         }
     }
+
+    /// <summary>
+    /// A tree rebuilt with some nodes replaced, written once: each node's copy goes over its own fields (nodes, lists of them
+    /// and the rest) and makes a new node only when one changed, with <c>made with { f = … }</c>.
+    /// </summary>
+    [Fact]
+    public void A_tree_of_records_is_rewritten_by_one_derived_member()
+    {
+        string printed = ProgramRun.Prints("""
+            import System.Collections;
+
+            /// What a node of a syntax tree does with what it holds: written once, made for each node over its own fields.
+            interface IHolds<TSelf : IHolds<TSelf>>
+            {
+                derive Held(Rewriting on) : Node
+                {
+                    TSelf made = this;
+                    bool changed = false;
+                    static loop (field F f in TSelf)
+                    {
+                        static if (f.Name != "At")
+                        {
+                            F now = on.Of(this.f);
+                            if (on.Last)
+                            {
+                                made = made with { f = now };
+                                changed = true;
+                            }
+                        }
+                    }
+                    on.Last = changed;
+                    return made;
+                }
+            }
+
+            /// What replaces the nodes of a tree: `Map` gives a node's replacement, or null to keep it and go into it.
+            class Rewriting
+            {
+                public:
+                    func<Node> : Node? Map;
+                    /// Whether the last `Of` changed what it was given.
+                    bool Last;
+                    new(func<Node> : Node? Map);
+
+                    One(Node node) : Node
+                    {
+                        Node? other = Map(node);
+                        if (other is Node replaced)
+                        {
+                            Last = true;
+                            return replaced;
+                        }
+                        return node.Held(this);
+                    }
+
+                    Of<T>(T value) : T
+                    {
+                        Last = false;
+                        if ((any?)value is Node node)
+                        {
+                            Node now = One(node);
+                            return Last ? (T)(any)now : value;
+                        }
+                        return value;
+                    }
+
+                    Of<T>(T[] values) : T[]
+                    {
+                        bool changed = false;
+                        T[] made = values;
+                        loop (i32 i = 0..values.Length)
+                        {
+                            T now = Of(values[i]);
+                            if (!Last)
+                                continue;
+                            if (!changed)
+                                made = Array.ConvertAll(values, v => v);
+                            changed = true;
+                            made[i] = now;
+                        }
+                        Last = changed;
+                        return made;
+                    }
+            }
+
+            interface Node { ToString() : str; Held(Rewriting on) : Node; Hash() : u64; }
+            record class Number : Node, IHolds<Number> { public: i32 At; i32 Value; new(i32 At, i32 Value); }
+            record class Name : Node, IHolds<Name> { public: i32 At; str Text; new(i32 At, str Text); }
+            record class Add : Node, IHolds<Add> { public: i32 At; Node Left; Name Right; new(i32 At, Node Left, Name Right); }
+            record class Call : Node, IHolds<Call> { public: i32 At; Name Target; Node[] Arguments; Node? Last; new(i32 At, Name Target, Node[] Arguments, Node? Last); }
+
+            Main()
+            {
+                Node tree = new Call(0, new Name(1, "f"), [new Number(2, 7), new Add(3, new Number(4, 5), new Name(5, "x"))], null);
+                Rewriting rename = new Rewriting(n => n is Name name && name.Text == "x" ? new Name(name.At, "y") : null);
+                Node made = rename.One(tree);
+                Console.WriteLine(made);
+                Console.WriteLine(rename.Last);
+                Rewriting none = new Rewriting(n => null);
+                none.One(tree);
+                Console.WriteLine(none.Last);
+                i32 count = 0;
+                Rewriting counting = new Rewriting(n => { count++; return null; });
+                counting.One(tree);
+                Console.WriteLine(count);
+            }
+            """);
+        Check("one name replaced inside a list, nothing changed, and every node seen", printed ==
+            "Call { At = 0, Target = Name { At = 1, Text = f }, Arguments = [Number { At = 2, Value = 7 }, Add { At = 3, Left = Number { At = 4, Value = 5 }, Right = Name { At = 5, Text = y } }], Last = null }\ntrue\nfalse\n6\n", printed);
+    }
 }

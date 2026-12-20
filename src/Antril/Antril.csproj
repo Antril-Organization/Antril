@@ -18,8 +18,6 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Antril.Tests" />
-    <!-- The syntax tree is rewritten through reflection (AstRewriter: variadic templates): its types stay whole when native. -->
-    <TrimmerRootAssembly Include="Antril" />
   </ItemGroup>
 
   <ItemGroup>
