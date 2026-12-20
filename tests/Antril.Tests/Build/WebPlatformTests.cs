@@ -813,6 +813,124 @@ public sealed class WebPlatformTests : CheckedTest
         }
         """;
 
+    private const string BothWays = """
+        import System;
+        import System.IO;
+        import System.Net;
+        import System.Net.Security;
+        import System.Threading;
+
+        const i32 Size = 6000000;
+
+        // Writes Size bytes in pieces of many sizes.
+        Say(Stream to, u8 first)
+        {
+            u8[] piece = new u8[40000];
+            i32 sent = 0;
+            i32 turn = 0;
+            loop (sent < Size)
+            {
+                i32 n = 1 + turn * 7919 % 40000;
+                if (n > Size - sent)
+                    n = Size - sent;
+                loop (i32 i = 0..n)
+                    piece[i] = (u8)(first + (sent + i) % 251);
+                to.Write(piece, 0, n);
+                sent += n;
+                turn++;
+            }
+            to.Flush();
+        }
+
+        // Reads Size bytes: whether they are the ones Say writes.
+        Heard(Stream from, u8 first) : bool
+        {
+            u8[] piece = new u8[30000];
+            i32 read = 0;
+            loop (read < Size)
+            {
+                i32 n = from.Read(piece, 0, piece.Length < Size - read ? piece.Length : Size - read);
+                if (n <= 0)
+                    return false;
+                loop (i32 i = 0..n)
+                    if (piece[i] != (u8)(first + (read + i) % 251))
+                        return false;
+                read += n;
+            }
+            return true;
+        }
+
+        // Both write before they read: each end's writes wait for the other's reads.
+        Talk(TlsStream stream, u8 mine, u8 theirs) : bool
+        {
+            bool heard = false;
+            Thread reader = new Thread(() => { heard = Heard(stream, theirs); });
+            reader.Start();
+            Say(stream, mine);
+            reader.Join();
+            return heard;
+        }
+
+        Why(func what) : str
+        {
+            try { what(); }
+            catch (TlsException e) { return "refused"; }
+            return "taken";
+        }
+
+        Main(str[] args) : i32
+        {
+            if (args.Length > 1)
+            {
+                // With the certificate among the system's authorities: its own name is right, and another is not.
+                str ours = File.ReadAllText(args[0]);
+                TlsCertificate own = TlsCertificate.FromPem(ours, ours);
+                loop (str host in ["localhost", "example.org", "127.0.0.1"])
+                {
+                    TcpListener at = new TcpListener("127.0.0.1", 0);
+                    Thread answering = new Thread(() => { Why(() => { TlsStream.Server(at.Accept().Stream, own).Close(); }); });
+                    answering.Start();
+                    Console.WriteLine(host + " " + Why(() => { TlsStream.Client(TcpClient.Connect("127.0.0.1", at.Port).Stream, host).Close(); }));
+                    answering.Join();
+                }
+                return 0;
+            }
+            str pem = TlsCertificate.SelfSigned("localhost", 30);
+            if (args.Length == 1)
+            {
+                File.WriteAllText(args[0], pem);
+                return 0;
+            }
+            TlsCertificate certificate = TlsCertificate.FromPem(pem, pem);
+            TcpListener listener = new TcpListener("127.0.0.1", 0);
+            Thread server = new Thread(() =>
+            {
+                TlsStream stream = TlsStream.Server(listener.Accept().Stream, name => name == "localhost" ? certificate : null);
+                Console.WriteLine("the server heard " + Talk(stream, 1, 2));
+                u8[] one = new u8[1];
+                i32 more = stream.Read(one, 0, 1);
+                Console.WriteLine("then " + more + " and a goodbye " + stream.Finished);
+                stream.Close();
+                // A client that leaves without a word.
+                TlsStream second = TlsStream.Server(listener.Accept().Stream, certificate);
+                try { Console.WriteLine("cut " + second.Read(one, 0, 1) + " " + second.Finished); }
+                catch (IOException e) { Console.WriteLine("cut 0 false"); }
+                second.Close();
+            });
+            server.Start();
+            TlsStream client = TlsStream.Client(TcpClient.Connect("127.0.0.1", listener.Port).Stream, "localhost", TlsCertificate.Public(pem));
+            bool heard = Talk(client, 2, 1);
+            Thread.Sleep(TimeSpan.FromMilliseconds(100));
+            Console.WriteLine("the client heard " + heard + " over " + (client.Protocol == "TLS 1.2" || client.Protocol == "TLS 1.3"));
+            client.Close();
+            TcpClient raw = TcpClient.Connect("127.0.0.1", listener.Port);
+            TlsStream.Client(raw.Stream, "localhost", TlsCertificate.Public(pem));
+            raw.Close();
+            server.Join();
+            return 0;
+        }
+        """;
+
     private const string Connections = """
         import System;
         import System.Collections;
@@ -1186,7 +1304,6 @@ public sealed class WebPlatformTests : CheckedTest
     [Fact]
     public void A_server_and_a_client_over_TLS()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "TLS is the system's, which programs use on Windows only");
         foreach (string backend in Backends)
         {
             if (Build("Secure", Secure, backend) is { } exe)
@@ -1199,6 +1316,33 @@ public sealed class WebPlatformTests : CheckedTest
                     the same key still in use over TLS 40000
                     in the clear refused
                     """);
+        }
+    }
+
+    /// <summary>Both ends of a TLS connection write much at once; a goodbye and a cut are told apart; and, with OpenSSL, the system's authorities and the certificate's name are checked.</summary>
+    [Fact]
+    public void Both_ends_of_TLS_write_at_once()
+    {
+        foreach (string backend in Backends)
+        {
+            if (Build("BothWays", BothWays, backend) is not { } exe)
+                continue;
+            string[] printed = [.. LarvaCommand.Execute(exe).ReplaceLineEndings("\n").TrimEnd().Split('\n').Order(StringComparer.Ordinal)];
+            Same($"{backend}: each hears the other", string.Join('\n', printed), """
+                cut 0 false
+                the client heard true over true
+                the server heard true
+                then 0 and a goodbye true
+                """);
+            if (OperatingSystem.IsWindows())
+                continue; // there the authorities are the user's: a test does not add one
+            string pem = Path.Combine(Path.GetDirectoryName(exe)!, "own.pem");
+            LarvaCommand.Execute(exe, null, pem);
+            Same($"{backend}: an authority of the system's, and the name", LarvaCommand.Execute(exe, new Dictionary<string, string> { ["SSL_CERT_FILE"] = pem }, pem, "check"), """
+                localhost taken
+                example.org refused
+                127.0.0.1 refused
+                """);
         }
     }
 
@@ -1240,7 +1384,6 @@ public sealed class WebPlatformTests : CheckedTest
     [Fact]
     public void A_site_signs_in_with_GitHub()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "protected cookies use the system's cryptography, which programs use on Windows only");
         foreach (string backend in Backends)
         {
             if (Build("GitHubSignIn", GitHub, backend) is { } exe)
@@ -1314,7 +1457,6 @@ public sealed class WebPlatformTests : CheckedTest
     [Fact]
     public async Task The_web_site_template_makes_a_site_that_runs()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "the site's cookies use the system's cryptography, which programs use on Windows only");
         string folder = TestEnvironment.TempFolder("web-site");
         Directory.CreateDirectory(folder);
         var templates = new Dictionary<string, string> { ["LARVA_TEMPLATES"] = Path.Combine(Repositories.Larva, "Templates") };
@@ -1322,7 +1464,7 @@ public sealed class WebPlatformTests : CheckedTest
         string site = Path.Combine(folder, "Shop");
         Check("larva new makes it", made == 0 && File.Exists(Path.Combine(site, "project.queen")), text);
         var (built, output) = LarvaCommand.Run(new Dictionary<string, string>(), site, "build", "--borrowcheck", "enforce", "project.queen");
-        string exe = Path.Combine(site, "bin", "Shop.exe");
+        string exe = Path.Combine(site, "bin", Platform.Exe("Shop"));
         Check("it builds", built == 0 && File.Exists(exe), output);
         Require();
 
