@@ -138,6 +138,24 @@ public sealed class AsyncNetworkTests : CheckedTest
                 blocking.Accept().Close();
                 late.Join();
                 a.Close();
+                // This end shuts the connection down, and the other says nothing: what waits ends, and what is asked after too.
+                TcpClient quiet = TcpClient.Connect("127.0.0.1", blocking.Port);
+                TcpClient cut = blocking.Accept();
+                Task<i32> waits = cut.Stream.ReadAsync(new u8[8], 0, 8);
+                Task.Delay(TimeSpan.FromMilliseconds(20)).Wait();
+                cut.Shutdown();
+                loop (i32 i = 0..2)
+                {
+                    str how = "ended";
+                    try { if (waits.Result != 0) how = "read something"; }
+                    catch (Exception e) { }
+                    Console.WriteLine("shut down here: " + how);
+                    waits = cut.Stream.ReadAsync(new u8[8], 0, 8);
+                }
+                try { waits.Wait(); }
+                catch (Exception e) { }
+                quiet.Close();
+                cut.Close();
                 Console.WriteLine("end");
             }
             """, """
@@ -150,6 +168,8 @@ public sealed class AsyncNetworkTests : CheckedTest
             other end: 0
             listener: accept failed
             9
+            shut down here: ended
+            shut down here: ended
             end
 
             """);
