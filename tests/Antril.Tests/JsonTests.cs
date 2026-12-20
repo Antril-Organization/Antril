@@ -325,6 +325,57 @@ public sealed class JsonTests : CheckedTest
         """);
 
     [Fact]
+    public void A_list_is_read_and_written_an_item_at_a_time_as_if_it_were_whole() => Prints("lists of JSON", """
+        import System;
+        import System.Collections;
+        import System.Text;
+        public class Point : IJson<Point> { public: i32 x; List<i32> more = new List<i32>(); }
+        Try(str text)
+        {
+        	try { Console.WriteLine("" + Json.DeserializeList<Point>(text).Count); }
+        	catch (FormatException e) { Console.WriteLine(e.Message); }
+        }
+        Main()
+        {
+        	List<Point> points = Json.DeserializeList<Point>(" [ {\"x\": 1, \"more\": [4, 5]} , {\"x\":2,\"more\":[]} ] ");
+        	Console.WriteLine(points.Count + " " + points[0].more[1] + " " + points[1].x);
+        	Console.WriteLine(Json.Serialize(points));
+        	Console.WriteLine(Json.Serialize(points, 2) == Json.Write(points).ToString(2));
+        	Console.WriteLine(Json.Serialize(points.ToArray(), 2) == Json.Serialize(points, 2));
+        	Console.WriteLine(Json.Serialize(new List<Point>()) + Json.Serialize(new List<Point>(), 2));
+        	Try("[]");
+        	Try("[ ] x");
+        	Try("{}");
+        	Try("");
+        	Try("[{\"x\":1,\"more\":[]},{\"x\":\"a\",\"more\":[]}]");
+        	Try("[{\"x\":\"a\",\"more\":[]},{]");
+        	Try("[{\"x\":1,\"more\":[]},]");
+        	Try("[{\"x\":1,\"more\":[]}");
+        	JsonValue large = JsonValue.Parse("[18446744073709551615, 1.5, -0.0, 12345678901234567890123, 9007199254740993]");
+        	Console.WriteLine(large.ToString());
+        	Console.WriteLine((large.At(0).AsNumber == 18446744073709551616.0) + " " + large.At(0).AsUnsigned + " " + large.At(1).AsNumber + " " + large.At(4).AsInteger + " " + (large.At(1).TryAsInteger == null));
+        	Console.WriteLine(JsonValue.Of(3.0).AsInteger + " " + JsonValue.Of(0.25).ToString() + " " + JsonValue.Of(-7).AsNumber);
+        }
+        """, """
+        2 5 2
+        [{"x":1,"more":[4,5]},{"x":2,"more":[]}]
+        true
+        true
+        [][]
+        0
+        JSON: text after the value at 4
+        the JSON value is not an array
+        JSON: unexpected end at 0
+        [1].x: the JSON value is not a number
+        JSON: expected a key at 22
+        JSON: unexpected character at 19
+        JSON: unterminated array at 18
+        [18446744073709551615,1.5,0,12345678901234567890123,9007199254740993]
+        true 18446744073709551615 1.5 9007199254740993 true
+        3 0.25 -7
+        """);
+
+    [Fact]
     public void Enums_alone_and_in_lists_go_to_JSON_and_back() => Prints("enums alone", """
         import System;
         import System.Collections;
