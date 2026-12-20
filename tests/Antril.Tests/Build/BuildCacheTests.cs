@@ -62,4 +62,106 @@ public sealed class BuildCacheTests : CheckedTest
         File.WriteAllText(source, Program);
         Built("mended", false, "first");
     }
+
+    /// <summary>
+    /// With LLVM, what changed is made again and nothing else: after each change of a program, the objects are the very ones
+    /// a build from nothing makes, and only some of them are new.
+    /// </summary>
+    [Fact]
+    public void Only_the_code_that_changed_is_made_again()
+    {
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "project.queen"), "queen 1.0;\n\nchunk PROJ:\n   name: Kept,\n   type: exe,\n   version: v1.0\n");
+        string source = Path.Combine(root, "Program.ant");
+        const string Program = """
+            import System;
+            import System.Collections;
+            import System.Net;
+            import System.Text;
+
+            class Shape { public: virtual Area() : f64 => 0.0; }
+            class Square : Shape { f64 side; public: new(f64 side) { this.side = side; } override Area() : f64 => side * side; }
+            class Note : IJson<Note> { public: str Title; i32 Stars; new() { Title = ""; } }
+
+            Twice(i32 n) : i32 => n * 2;
+
+            Main(str[] args)
+            {
+                if (args.Length > 0) // never: so that there is code of some size
+                    Console.WriteLine(HttpClient.Get(args[0]).Body);
+                Dictionary<str, i32> seen = new Dictionary<str, i32>();
+                loop (str word in "one two one three".Split(' '))
+                    seen[word] = seen.ContainsKey(word) ? seen[word] + 1 : 1;
+                Note note = Json.Deserialize<Note>("{\"Title\":\"hi\",\"Stars\":4}");
+                Shape shape = new Square(3.0);
+                try { Int32.Parse("x"); }
+                catch (FormatException e) { Console.WriteLine("caught"); }
+                any kept = note;
+                Console.WriteLine(seen["one"] + " " + note.Title + " " + Twice(note.Stars) + " " + shape.Area() + " " + (kept is Note) + " " + (kept is Shape));
+            }
+
+            """;
+        (string What, string Source, string Prints)[] changes =
+        [
+            ("a number", Program.Replace("n * 2", "n * 3"), "2 hi 12 9 true false"),
+            ("a text", Program.Replace("\"caught\"", "\"it was caught\""), "2 hi 8 9 true false"),
+            ("a function", Program.Replace("Twice(note.Stars)", "Twice(More(note.Stars))") + "More(i32 n) : i32 => n + 1;\n", "2 hi 10 9 true false"),
+            ("a class in the middle of the others", Program.Replace("class Square : Shape", "class Circle : Shape { public: override Area() : f64 => 5.0; }\nclass Square : Shape")
+                .Replace("new Square(3.0)", "new Circle()"), "2 hi 8 5 true false"),
+            ("another instance of a generic type", Program.Replace("any kept = note;", "any kept = note; List<i16> few = new List<i16>(); few.Add(7); Console.WriteLine(few[0]);"), "2 hi 8 9 true false"),
+            ("what it was", Program, "2 hi 8 9 true false"),
+        ];
+        foreach (string level in (string[])["-O2", "-O0"])
+        {
+            string data = Path.Combine(root, "data" + level), clean = Path.Combine(root, "clean" + level);
+            Dictionary<string, byte[]> Build(string what, string folder, string text, string prints)
+            {
+                File.WriteAllText(source, text);
+                var (code, said) = LarvaCommand.RunAsGiven(new Dictionary<string, string> { ["LARVA_DATA"] = folder }, root, "build", "--backend", "llvm", level);
+                Check($"{level}, {what}: builds", code == 0, said);
+                if (code != 0)
+                    return [];
+                string shown = LarvaCommand.Execute(Exe).Trim();
+                Check($"{level}, {what}: the program", shown.EndsWith(prints, StringComparison.Ordinal), shown);
+                return Directory.EnumerateFiles(Path.Combine(folder, "cache", "builds"), "*", SearchOption.AllDirectories)
+                    .Where(f => Path.GetFileName(Path.GetDirectoryName(f)) == "objects").ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
+            }
+            var before = Build("the first time", data, Program, "2 hi 8 9 true false");
+            Check($"{level}: several objects", before.Count > 8, $"{before.Count}");
+            foreach (var (what, text, prints) in level == "-O2" ? changes : changes[..4])
+            {
+                var after = Build(what, data, text, prints);
+                // Only what is kept of builds goes: the compiled System.Core and runtime are not made here.
+                string builds = Path.Combine(clean, "cache", "builds");
+                if (!Directory.Exists(clean))
+                {
+                    foreach (string file in Directory.EnumerateFiles(data, "*", SearchOption.AllDirectories))
+                    {
+                        string copy = Path.Combine(clean, Path.GetRelativePath(data, file));
+                        Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+                        File.Copy(file, copy);
+                    }
+                }
+                Directory.Delete(builds, true);
+                var whole = Build(what + ", from nothing", clean, text, prints);
+                Check($"{level}, {what}: the objects of a build from nothing", whole.All(o => after.TryGetValue(o.Key, out var same) && same.AsSpan().SequenceEqual(o.Value)),
+                    $"{whole.Count(o => !after.ContainsKey(o.Key))} of {whole.Count} are not there");
+                int made = whole.Count(o => !before.ContainsKey(o.Key));
+                Check($"{level}, {what}: only what changed is made", what == "what it was" ? made == 0 : made > 0 && made < whole.Count, $"{made} of {whole.Count}");
+                before = after;
+            }
+            string[] runtimes = Directory.GetFiles(Path.Combine(data, "toolchain"), "larva_rt-*");
+            Check($"{level}: the runtime is compiled once", runtimes.Length == 1, string.Join(", ", runtimes.Select(Path.GetFileName)));
+
+            // An object that is not what was written (a full disk, another program) is not linked: it is made again.
+            foreach (string kept in Directory.EnumerateFiles(Path.Combine(data, "cache", "builds"), "*", SearchOption.AllDirectories)
+                .Where(f => Path.GetFileName(Path.GetDirectoryName(f)) == "objects").ToList())
+            {
+                byte[] bytes = File.ReadAllBytes(kept);
+                bytes[bytes.Length / 2] ^= 0xFF;
+                File.WriteAllBytes(kept, bytes);
+            }
+            Build("with damaged objects", data, Program.Replace("n * 2", "n * 4"), "2 hi 16 9 true false");
+        }
+    }
 }
