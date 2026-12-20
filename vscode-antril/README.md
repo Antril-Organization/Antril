@@ -10,7 +10,7 @@ Antril is compiled by Larva. This extension installs the **Larva** extension wit
 - **Semantic colors**: types from the standard library, static methods, enum members, fields, constants, exceptions, attributes and flag enums, each with its own color.
 - **Snippets** for Antril's declarations and statements.
 - **File icon**: the ant.
-- **From the Larva extension**: errors as you type (the compiler's own diagnostics: parsing, names and types, borrow and region checks), completion, hover with `///` documentation, go to definition (including into the standard library), *Larva: New Project from a Template* (written in Antril), *Run* (Ctrl+F5), *Check*, *Build*, *Bind a Native Library*, *Generate Bindings from the Profile Open* and *Show Type (decompiled)* in Antril.
+- **From the Larva extension**: errors as you type (the compiler's own diagnostics: parsing, names and types, borrow and region checks), completion, hover with `///` documentation, go to definition (including into the standard library), *Larva: New Project from a Template* (written in Antril), *Run* (Ctrl+F5), *Debug* (F5), *Check*, *Build*, *Bind a Native Library*, *Generate Bindings from the Profile Open* and *Show Type (decompiled)* in Antril.
 
 ## Requirements
 
