@@ -290,6 +290,51 @@ public sealed class DeriveTests : CheckedTest
         }
     }
 
+    [Fact]
+    public void A_field_loop_inside_another_has_its_own_names_even_when_they_are_the_same()
+    {
+        string printed = ProgramRun.Prints("""
+            interface INamed<TSelf>
+            {
+                derive Pairs() : str
+                {
+                    str all = "";
+                    static loop (field F f in TSelf)
+                    {
+                        all = all + nameof(f) + ":" + f.TypeName + "[";
+                        static loop (field F f in TSelf)
+                        {
+                            F copy = this.f;
+                            all = all + nameof(f) + "=" + copy + " ";
+                        }
+                        static loop (field G g in TSelf)
+                            all = all + nameof(f) + nameof(g) + " ";
+                        all = all + "]";
+                    }
+                    return all;
+                }
+                derive Cleared() : TSelf
+                {
+                    TSelf made = this;
+                    static loop (field F f in TSelf)
+                    {
+                        static loop (field F f in TSelf)
+                            made = made with { f = default(F) };
+                    }
+                    return made;
+                }
+            }
+            record class Pair : INamed<Pair> { public: i32 A; bool B; new(i32 A, bool B); }
+            Main()
+            {
+                Pair pair = new Pair(7, true);
+                Console.WriteLine(pair.Pairs());
+                Console.WriteLine(pair.Cleared().Pairs());
+            }
+            """);
+        Assert.True("A:i32[A=7 B=true AA AB ]B:bool[A=7 B=true BA BB ]\nA:i32[A=0 B=false AA AB ]B:bool[A=0 B=false BA BB ]\n" == printed, printed);
+    }
+
     /// <summary>
     /// A tree rebuilt with some nodes replaced, written once: each node's copy goes over its own fields (nodes, lists of them
     /// and the rest) and makes a new node only when one changed, with <c>made with { f = … }</c>.

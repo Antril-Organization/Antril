@@ -184,7 +184,10 @@ public sealed class BigIntegerTests : CheckedTest
         File.WriteAllText(source, "import System;\n" + Program(Read(file)));
         int from = 1, to = 1;
         if (Environment.GetEnvironmentVariable("LARVA_FUZZ_SEEDS") is { Length: > 0 } asked)
+        {
             (from, to) = (int.Parse(asked.Split('-')[0], CultureInfo.InvariantCulture), int.Parse(asked.Split('-')[1], CultureInfo.InvariantCulture));
+            Assert.True(from <= to, $"LARVA_FUZZ_SEEDS={asked}: the first seed is after the last");
+        }
         string few = Cases(0, 12);
         File.WriteAllText(file, few);
         Same("the VM", ProgramRun.Prints(Program(Read(file))), few);
@@ -199,9 +202,9 @@ public sealed class BigIntegerTests : CheckedTest
             string exe = Path.Combine(root, Platform.Exe(backend));
             var (code, said) = LarvaCommand.RunAsGiven(null, root, "build", source, "-o", exe, "--backend", backend, backend == "llvm" ? "-O3" : "-O0");
             Check($"{backend}: builds", code == 0, said);
-            for (int seed = from; code == 0 && seed <= to; seed++)
+            for (long seed = from; code == 0 && seed <= to; seed++)
             {
-                string cases = Cases(seed, 400);
+                string cases = Cases((int)seed, 400);
                 File.WriteAllText(file, cases);
                 Same($"{backend}, seed {seed}", LarvaCommand.Execute(exe).Replace("\r\n", "\n"), cases);
             }
@@ -255,6 +258,24 @@ public sealed class BigIntegerTests : CheckedTest
         string[] printed = LarvaCommand.Execute(exe).Trim().Split(' ');
         // Some tenths of a second; a minute when each value searched.
         Check("in seconds, not in a minute", printed is [var time, "199990000"] && int.Parse(time, CultureInfo.InvariantCulture) < 8000, string.Join(' ', printed));
+    }
+
+    [Fact]
+    public void The_largest_shifts_lose_no_bit()
+    {
+        // 2^31 bits (256 MB): native code only.
+        Directory.CreateDirectory(root);
+        string source = Path.Combine(root, "shift.ant"), exe = Path.Combine(root, Platform.Exe("shift"));
+        File.WriteAllText(source, """
+            import System;
+            Main()
+            {
+                Console.WriteLine((BigInteger.One >> -2147483648 >> 2147483647) + " " + (BigInteger.Zero >> -2147483648) + " " + (BigInteger.MinusOne << -2147483648));
+            }
+            """);
+        var (code, said) = LarvaCommand.RunAsGiven(null, root, "build", source, "-o", exe, "--backend", "llvm", "-O3");
+        string printed = code == 0 ? LarvaCommand.Execute(exe).Trim() : said;
+        Check("2 0 -1", printed == "2 0 -1", printed);
     }
 
     [Fact]

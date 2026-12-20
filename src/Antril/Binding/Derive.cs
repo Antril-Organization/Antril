@@ -288,6 +288,12 @@ namespace Antril.Binding
                     return new BoolLiteral(field.Type is NullableTypeSyntax, member.Span);
                 case MemberExpr member when member.Name == fieldName && member.TypeArguments.Length == 0:
                     return member with { Name = field.Name, Target = AstRewriter.Rewrite(member.Target, n => Fact(n, typeName, fieldName, field, index, count)) };
+                // A loop inside this one that gives its names again: there they are its own.
+                case StaticLoopStmt inner when inner.Name == typeName || inner.Field == fieldName:
+                {
+                    string outerType = inner.Name == typeName ? "" : typeName, outerField = inner.Field == fieldName ? "" : fieldName;
+                    return inner with { Body = AstRewriter.Rewrite(inner.Body, n => Fact(n, outerType, outerField, field, index, count)) };
+                }
                 // `made with { f = value }`: a record's copy with that field replaced.
                 case WithChange change when change.Name == fieldName:
                     return change with { Name = field.Name, Value = AstRewriter.Rewrite(change.Value, n => Fact(n, typeName, fieldName, field, index, count)) };
