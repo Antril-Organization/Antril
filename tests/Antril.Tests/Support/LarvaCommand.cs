@@ -71,6 +71,7 @@ internal static class LarvaCommand
         {
             process.Kill(entireProcessTree: true);
             process.WaitForExit();
+            return output.Result + "\n[killed: it had not ended after 30 s]";
         }
         return output.Result;
     }

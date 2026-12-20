@@ -885,7 +885,7 @@ public sealed class WebPlatformTests : CheckedTest
                 // With the certificate among the system's authorities: its own name is right, and another is not.
                 str ours = File.ReadAllText(args[0]);
                 TlsCertificate own = TlsCertificate.FromPem(ours, ours);
-                loop (str host in ["localhost", "example.org", "127.0.0.1"])
+                loop (str host in ["localhost", "example.org", "127.0.0.1", "db1", ""])
                 {
                     TcpListener at = new TcpListener("127.0.0.1", 0);
                     Thread answering = new Thread(() => { Why(() => { TlsStream.Server(at.Accept().Stream, own).Close(); }); });
@@ -914,8 +914,15 @@ public sealed class WebPlatformTests : CheckedTest
                 // A client that leaves without a word.
                 TlsStream second = TlsStream.Server(listener.Accept().Stream, certificate);
                 try { Console.WriteLine("cut " + second.Read(one, 0, 1) + " " + second.Finished); }
-                catch (IOException e) { Console.WriteLine("cut 0 false"); }
+                catch (IOException e) { Console.WriteLine("cut 0 " + second.Finished); }
                 second.Close();
+                // One that leaves after the header of a record.
+                TlsStream third = TlsStream.Server(listener.Accept().Stream, certificate);
+                third.Write(one, 0, 1);
+                third.Flush();
+                try { Console.WriteLine("half a record " + third.Read(one, 0, 1)); }
+                catch (TlsException e) { Console.WriteLine("half a record " + e.Message); }
+                third.Close();
             });
             server.Start();
             TlsStream client = TlsStream.Client(TcpClient.Connect("127.0.0.1", listener.Port).Stream, "localhost", TlsCertificate.Public(pem));
@@ -926,7 +933,14 @@ public sealed class WebPlatformTests : CheckedTest
             TcpClient raw = TcpClient.Connect("127.0.0.1", listener.Port);
             TlsStream.Client(raw.Stream, "localhost", TlsCertificate.Public(pem));
             raw.Close();
+            raw = TcpClient.Connect("127.0.0.1", listener.Port);
+            TlsStream.Client(raw.Stream, "localhost", TlsCertificate.Public(pem)).Read(new u8[1], 0, 1);
+            u8[] header = [23, 3, 3, 0, 50];
+            raw.Stream.Write(header, 0, 5);
+            raw.Stream.Flush();
+            raw.Close();
             server.Join();
+            Console.WriteLine("done");
             return 0;
         }
         """;
@@ -1330,6 +1344,8 @@ public sealed class WebPlatformTests : CheckedTest
             string[] printed = [.. LarvaCommand.Execute(exe).ReplaceLineEndings("\n").TrimEnd().Split('\n').Order(StringComparer.Ordinal)];
             Same($"{backend}: each hears the other", string.Join('\n', printed), """
                 cut 0 false
+                done
+                half a record TLS: the connection closed in the middle of a record
                 the client heard true over true
                 the server heard true
                 then 0 and a goodbye true
@@ -1342,6 +1358,8 @@ public sealed class WebPlatformTests : CheckedTest
                 localhost taken
                 example.org refused
                 127.0.0.1 refused
+                db1 refused
+                 refused
                 """);
         }
     }
