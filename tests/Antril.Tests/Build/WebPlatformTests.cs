@@ -885,7 +885,7 @@ public sealed class WebPlatformTests : CheckedTest
                 // With the certificate among the system's authorities: its own name is right, and another is not.
                 str ours = File.ReadAllText(args[0]);
                 TlsCertificate own = TlsCertificate.FromPem(ours, ours);
-                loop (str host in ["localhost", "example.org", "127.0.0.1", "db1", ""])
+                loop (str host in ["localhost", "example.org", "127.0.0.1", "db1", ".localhost", ""])
                 {
                     TcpListener at = new TcpListener("127.0.0.1", 0);
                     Thread answering = new Thread(() => { Why(() => { TlsStream.Server(at.Accept().Stream, own).Close(); }); });
@@ -1359,6 +1359,7 @@ public sealed class WebPlatformTests : CheckedTest
                 example.org refused
                 127.0.0.1 refused
                 db1 refused
+                .localhost refused
                  refused
                 """);
         }
