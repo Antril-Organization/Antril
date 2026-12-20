@@ -936,6 +936,11 @@ public sealed class WebPlatformTests : CheckedTest
             Console.WriteLine("known " + HttpClient.Send(new HttpRequest("POST", near + "/size").Content("text/plain", known)).Body);
             known.Position = 5;
             Console.WriteLine("sent again " + HttpClient.Send(new HttpRequest("POST", near + "/away").Content("text/plain", known)).Body);
+            // With both, the one read as it is sent is the body.
+            known.Position = 5;
+            HttpRequest two = new HttpRequest("POST", near + "/size").Content("text/plain", known);
+            two.Body = "another one".Units();
+            Console.WriteLine("read as sent " + HttpClient.Send(two).Body);
             Console.WriteLine("not twice " + HttpClient.Send(new HttpRequest("POST", near + "/away").Content("text/plain", new Drip(10))).Status);
 
             // Many connections with nothing to say take no thread: a few answer them all, and the slow ones do not hold the rest.
@@ -1030,6 +1035,7 @@ public sealed class WebPlatformTests : CheckedTest
                     chunks 50000 3874978 chunked
                     known 4 440 4
                     sent again 4 440 4
+                    read as sent 4 440 4
                     not twice 307
                     few threads true
                     at once 4 true
