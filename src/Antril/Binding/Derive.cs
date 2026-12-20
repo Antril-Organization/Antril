@@ -13,7 +13,7 @@ namespace Antril.Binding
     /// <item>the interface's type parameters become the arguments the type wrote (<c>IEntity&lt;User&gt;</c>: <c>TSelf</c> is <c>User</c>);</item>
     /// <item><c>static loop (field F f in TSelf) statement</c> repeats the statement once per field of the type (its own
     /// instance fields and auto-properties, in order), with <c>F</c> the field's type and <c>f</c> the field: <c>x.f</c> is
-    /// that field of <c>x</c>, <c>nameof(f)</c> and <c>f.Name</c> its name, <c>f.Index</c> its position, <c>f.Count</c> how many
+    /// that field of <c>x</c> (and <c>x with { f = e }</c> a record with it replaced), <c>nameof(f)</c> and <c>f.Name</c> its name, <c>f.Index</c> its position, <c>f.Count</c> how many
     /// fields there are, <c>f.Nullable</c> whether its type is nullable, <c>f.Has&lt;A&gt;()</c> whether it has the attribute
     /// <c>A</c>, <c>f.Argument&lt;A&gt;(n, fallback)</c> the attribute's argument <c>n</c> (or <c>fallback</c>), <c>f.TypeName</c>
     /// its type as written (without a nullable's <c>?</c>: <c>"i64"</c>, <c>"str"</c>, <c>"Money"</c>);</item>
@@ -288,6 +288,15 @@ namespace Antril.Binding
                     return new BoolLiteral(field.Type is NullableTypeSyntax, member.Span);
                 case MemberExpr member when member.Name == fieldName && member.TypeArguments.Length == 0:
                     return member with { Name = field.Name, Target = AstRewriter.Rewrite(member.Target, n => Fact(n, typeName, fieldName, field, index, count)) };
+                // A loop inside this one that gives its names again: there they are its own.
+                case StaticLoopStmt inner when inner.Name == typeName || inner.Field == fieldName:
+                {
+                    string outerType = inner.Name == typeName ? "" : typeName, outerField = inner.Field == fieldName ? "" : fieldName;
+                    return inner with { Body = AstRewriter.Rewrite(inner.Body, n => Fact(n, outerType, outerField, field, index, count)) };
+                }
+                // `made with { f = value }`: a record's copy with that field replaced.
+                case WithChange change when change.Name == fieldName:
+                    return change with { Name = field.Name, Value = AstRewriter.Rewrite(change.Value, n => Fact(n, typeName, fieldName, field, index, count)) };
                 case NameExpr name when IsField(name):
                     return name with { Name = field.Name };
                 case NamedTypeSyntax { Name.Parts: [var only], Arguments.Length: 0 } when only == typeName:
